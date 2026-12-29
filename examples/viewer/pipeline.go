@@ -75,7 +75,9 @@ func (p *pipeline) open(ctx context.Context) (ggvd.Source, error) {
 		// The dialog of the desktop, and what the user picks in it.
 		return portal.Open(ctx, portal.Options{Cursor: true})
 	}
-	return wlcapture.Open(wlcapture.Options{Output: p.source, Cursor: true})
+	// The VA-API encoder takes frames in GPU memory as they are.
+	gpu := p.encoder == "vaapi" || p.encoder == "auto"
+	return wlcapture.Open(wlcapture.Options{Output: p.source, Cursor: true, DMABuf: gpu})
 }
 
 // codec makes the encoder asked for, for frames of a size, and a decoder
