@@ -293,8 +293,8 @@ func TestDisplay(t *testing.T) {
 
 func TestWindow(t *testing.T) {
 	w := startFixture(t)
-	debug = true
-	defer func() { debug = false }()
+	debug.Store(true)
+	defer debug.Store(false)
 	s, err := Open(Options{Window: w.ID})
 	if err != nil {
 		t.Fatal(err)

@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -35,7 +36,9 @@ var (
 
 // debug has what the frames say of themselves written to the standard
 // error, for finding out how a system behaves.
-var debug = os.Getenv("GGVD_SCKIT_DEBUG") != ""
+var debug atomic.Bool
+
+func init() { debug.Store(os.Getenv("GGVD_SCKIT_DEBUG") != "") }
 
 func sel(name string) objc.SEL { return apple.Sel(name) }
 
@@ -296,7 +299,10 @@ func Open(o Options) (*Source, error) {
 	}
 	s := &Source{o: o, ready: make(chan struct{}, 1), done: make(chan struct{})}
 	var err error
+	// The frames wait for the start to be over: they take the lock.
+	s.mu.Lock()
 	apple.Pool(func() { err = s.start() })
+	s.mu.Unlock()
 	if err != nil {
 		s.Close()
 		return nil, err
@@ -447,6 +453,9 @@ func (s *Source) sample(sample uintptr, kind int) {
 	if kind != 0 || sample == 0 {
 		return
 	}
+	s.mu.Lock()
+	window, points := s.window, s.scale
+	s.mu.Unlock()
 	attachments := apple.CMSampleBufferGetSampleAttachmentsArray(sample, false)
 	if attachments == 0 || apple.CFArrayGetCount(attachments) == 0 {
 		return
@@ -457,7 +466,7 @@ func (s *Source) sample(sample uintptr, kind int) {
 	}
 	status := int(number(info, keyStatus, -1))
 	buffer := apple.CMSampleBufferGetImageBuffer(sample)
-	if debug && s.logged < 400 {
+	if debug.Load() && s.logged < 400 {
 		s.logged++
 		var rect apple.Rect
 		has := false
@@ -481,10 +490,10 @@ func (s *Source) sample(sample uintptr, kind int) {
 	// Where the picture is in the buffer, which matters for a window:
 	// its buffer stays as it is while the window changes its size.
 	w, h := bw, bh
-	if s.window {
+	if window {
 		var rect apple.Rect
 		if d := apple.CFDictionaryGetValue(info, keyContentRect); d != 0 && apple.CGRectMakeWithDictionaryRepresentation(d, &rect) {
-			factor := number(info, keyScaleFactor, s.scale)
+			factor := number(info, keyScaleFactor, points)
 			scale := number(info, keyContentScale, 1)
 			if factor <= 0 {
 				factor = 1
