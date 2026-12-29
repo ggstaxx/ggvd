@@ -291,8 +291,27 @@ the front, does. Its settings for the largest quantiser, the largest
 bitrate, background detection, adaptive quantisation and scene change
 detection do not change it; a key frame forced after the burst brings
 the picture back in about 30 frames. The VA-API encoder does not do
-this. An application on the software encoder can force a key frame when
-it knows the whole screen changed.
+this. So the encoder of package `openh264` forces that key frame itself:
+it sees the burst in the sizes of the frames (half a second of bitrate
+spent above the bitrate by frames that are not key frames), waits until
+a third of a second has passed without a costly frame, and asks for one
+key frame, once in ten seconds at most. Run, the same burst: the
+pictures of the third second are 41.7 dB from what was drawn, and
+26.4 dB without it (`EncoderOptions.KeepDebt`). The key frame forgives
+the debt, so the stream is above its bitrate over those seconds.
+
+A second limit has no remedy here. OpenH264 does not follow motion that
+is uneven: the same pictures at 1080p and 6 Mbit/s give 43 dB when each
+frame is one picture later than the last, or two, and 26 dB when the
+steps alternate between one and two, though the text then scrolls by 3
+and 6 pixels. Screen and camera mode, the complexity setting and more
+reference frames give the same; a key frame does not help, and the
+frames do not even use the bitrate. That is what frames dropped at
+random do to a scrolling screen, and it is why the test of the whole
+pipeline, whose loop is too slow for 30 frames a second with this
+encoder at 1080p, asks little of it. The text of the test pictures is
+noise, which is the hardest case for a search of motion; real text was
+not measured. VA-API gives 42.7 dB on those same frames.
 
 **libx264** is faster and better (below), and GPL, which an MIT library
 cannot ask its users to accept. It serves here as the yardstick.

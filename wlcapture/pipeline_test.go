@@ -23,9 +23,9 @@ func TestCaptureEncodeDecode(t *testing.T) {
 	encoders := []struct {
 		name string
 		// floor is the least the pictures are like what was drawn, in
-		// dB. OpenH264 pays for the costly frames of the start, in
-		// which the compositor fades the screen in over a wallpaper,
-		// with a hundred soft ones.
+		// dB. This loop is too slow for every picture with OpenH264
+		// at this size, so some are left out, and OpenH264 codes
+		// text that scrolls by uneven steps poorly (docs/design.md).
 		floor float64
 		// gpu has the frames captured into GPU memory, and given to
 		// the encoder without their pixels in CPU memory: it can only
