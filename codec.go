@@ -54,6 +54,15 @@ type EncoderConfig struct {
 	Content     Content
 }
 
+// DefaultBitrate is the bitrate an encoder aims at when its config names
+// none: enough for a screen of the size to stay sharp while it moves.
+func DefaultBitrate(width, height, frameRate int) int {
+	if frameRate <= 0 {
+		frameRate = 30
+	}
+	return max(300_000, width*height*frameRate/15)
+}
+
 // Packet is one coded picture: all of it, and nothing of another.
 //
 // For H.264, Data is an access unit in the byte stream format of Annex B:
