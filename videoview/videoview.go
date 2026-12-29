@@ -145,6 +145,13 @@ func (v *Video) Size() (width, height int) {
 // smaller to fit what room there is, and nothing before the first frame.
 // In a box of a fixed size the picture is placed as Options.Fit says.
 func (v *Video) View(o Options) ggui.Widget {
+	// In a component of its own, so that the view ends, and gives up
+	// its texture, with whatever build made it: a ggui.View owns no
+	// nodes.
+	return ggui.Component(func(ggui.Build) ggui.Widget { return v.view(o) })
+}
+
+func (v *Video) view(o Options) ggui.Widget {
 	return ggui.Custom(func(m *ggui.Mount) *view {
 		w := &view{video: v, o: o, port: m.Port(), arrived: ggui.State(0)}
 		v.mu.Lock()

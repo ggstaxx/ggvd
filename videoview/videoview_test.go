@@ -123,14 +123,17 @@ func TestShowFromGoroutines(t *testing.T) {
 func TestViewLeavesItsVideo(t *testing.T) {
 	v := New()
 	shown := ggui.State(true)
-	// In a column: ggui 0.38.1 does not clean up a Custom that is all
-	// there is under the root.
-	p := probe(t, widget.Column(ggui.View(shown, func(on bool) ggui.Widget {
+	// At the root, under a ggui.View, which does not end the nodes of
+	// what it builds: the view of a Video ends by itself.
+	p := probe(t, ggui.View(shown, func(on bool) ggui.Widget {
 		if !on {
 			return ggui.Empty()
 		}
-		return v.View(Options{})
-	})), ggui.Sz(100, 100))
+		return v.View(Options{Alt: "Screen"})
+	}), ggui.Sz(100, 100))
+	if err := v.Show(frame(ggvd.FormatBGRX, 64, 64, 0)); err != nil {
+		t.Fatal(err)
+	}
 	p.Frame()
 	if n := len(v.views); n != 1 {
 		t.Fatalf("%d views mounted", n)
@@ -139,6 +142,18 @@ func TestViewLeavesItsVideo(t *testing.T) {
 	p.Frame()
 	if n := len(v.views); n != 0 {
 		t.Errorf("%d views after the view was unmounted", n)
+	}
+	// The Video keeps its picture, and a view made later shows it.
+	p.Port().Post(func(u ggui.UI) { u.Set(shown, true) })
+	p.Frame()
+	if n := len(v.views); n != 1 {
+		t.Errorf("%d views after the view was mounted again", n)
+	}
+	if w, h := v.Size(); w != 64 || h != 64 {
+		t.Errorf("the picture is %dx%d after the view was mounted again", w, h)
+	}
+	if _, ok := p.FindSemantics(ggui.RoleImage, "Screen"); !ok {
+		t.Error("the view that was mounted again is not there")
 	}
 }
 
