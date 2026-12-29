@@ -41,6 +41,10 @@ jobs:
       - name: Encode and decode on the Mac
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: CGO_ENABLED=0 go test -v -count=1 ./videotoolbox ./auto
+      - name: Capture the screen of Windows
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: bash
+        run: CGO_ENABLED=0 go test -v -count=1 ./wgc
       - run: go test -race -shuffle=on ./...
       - name: Test without cgo
         shell: bash
