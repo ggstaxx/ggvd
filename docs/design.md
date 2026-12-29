@@ -180,29 +180,82 @@ An application that wants the user's consent and every desktop takes the
 portal. One that draws its own picker on a compositor that allows it, or
 a test, takes the Wayland protocol.
 
-### macOS (not run)
+### macOS (run in a virtual machine)
 
-ScreenCaptureKit (macOS 12.3+): `SCStream` with an `SCContentFilter` of a
-display or a window delivers `CMSampleBuffer`s backed by IOSurfaces,
-which VideoToolbox encodes without a copy. `SCContentSharingPicker`
-(macOS 14) is the system's picker. It is Objective-C with delegates and
-blocks on dispatch queues, which purego's objc package can make; the
-callbacks come from threads Go did not start, which purego supports on
-darwin. The older `CGDisplayStream` is deprecated and outputs only
-displays. The user grants Screen Recording once, in System Settings.
+`sckit` is ScreenCaptureKit (macOS 12.3+): an `SCStream` with an
+`SCContentFilter` of a display or of one window delivers
+`CMSampleBuffer`s backed by IOSurfaces. It is Objective-C with a
+delegate class, blocks and a dispatch queue, all made through purego's
+objc package; the callbacks come on threads that Go did not start. The
+older `CGDisplayStream` is deprecated and gives displays alone.
+`SCContentSharingPicker` (macOS 14), the picker of the system, is not
+used: `sckit.Displays` and `sckit.Windows` list what there is, and the
+application shows the list.
 
-### Windows (not run)
+A frame is BGRX in sRGB, its planes the memory of the IOSurface, locked
+for reading until the frame is released, and `Frame.CVPixelBuffer` is
+the buffer itself, which `videotoolbox` encodes without a copy. A frame
+of a window is cut to the window, and when the window takes another
+size the stream is told the new size, so that the frames follow it
+after one frame of the old size at most. The pointer is drawn in or left
+out by an option. A user who has not allowed the program to record the
+screen gets `sckit.ErrPermission` from `Open`; `sckit.Allowed` tells
+without asking, and `sckit.Request` has macOS ask.
+
+Run on the Macs that GitHub gives to tests (macOS 26 on Apple silicon,
+virtual, one display of 1024x768 at one pixel a point, allowed to record
+the screen beforehand), by tests that show a window of their own whose
+color changes five times a second: the display at 60 frames a second
+with every color of the window in its order, the window alone, its
+growing and shrinking, the pointer in and out, frames kept while others
+are read, and the end of a read by `Close`. The error of a user who said
+no was only made by hand, as ScreenCaptureKit makes it: the dialog, a
+Retina display, several displays and HDR need a real Mac, and
+[real-machines.md](real-machines.md) says what to run on one.
+
+### Windows (run in a virtual machine)
+
+There are two ways:
 
 - Windows.Graphics.Capture (Windows 10 1803; without its picker from
-  1903): monitors and windows, as Direct3D 11 textures from a frame pool
-  that can be free-threaded, with the cursor and a border the system
-  draws. WinRT, so COM through `syscall`.
-- DXGI Desktop Duplication (Windows 8): monitors only, plain COM, dirty
-  and move rectangles, no border.
+  1903): displays and windows, as Direct3D 11 textures from a frame pool
+  that can be asked from any thread, with the pointer drawn in or not
+  (Windows 10 2004) and a yellow border that the system draws and lets a
+  program switch off from Windows 11. An interface of the Windows
+  Runtime, so COM through `syscall`.
+- DXGI Desktop Duplication (Windows 8): displays only, plain COM, with
+  the rectangles that changed, no border, and the pointer as a shape of
+  its own that the program has to draw.
 
-Windows.Graphics.Capture is the one to build first, since a call shares
-windows as often as monitors; Desktop Duplication is the fallback for a
-monitor.
+`wgc` is the first, since a call shares a window as often as a screen,
+and one way then does both: a window that follows its size, is captured
+though others cover it, and ends with an error when it is closed.
+Desktop Duplication would add nothing but Windows 8 and a display
+without a border on Windows 10, and it has to be set up again whenever
+the display changes its mode; it is not written. Both ran on the
+machines of GitHub (see the branch `probe/runners`), as did GDI.
+
+`wgc` calls the interfaces by their tables of functions, and makes no
+object of COM itself: it asks the pool for a frame every 4 ms where the
+system would call an event handler. A frame of the system is a texture
+of the GPU; `wgc` copies it to one that the processor reads and gives
+that memory as a BGRX frame, of the part that the content fills. Up to
+four frames are lent at a time. The system gives a frame when the
+picture changes, and none for a screen that stands still. Windows
+captures the windows of programs: one inside another or a tool window
+is refused. The frames stay on the processor because the encoder there
+is OpenH264; a texture in `Frame` is for the day there is an encoder of
+the GPU.
+
+Run on the Windows machines of GitHub (Windows Server 2025, no GPU, so
+Direct3D on the processor, one display of 1024x768), by tests that show
+a window of their own whose color changes five times a second: the
+display, the window alone with every color in its order, its growing
+and shrinking, the pointer in and out (103 pixels of it), frames kept,
+`Close`, the end when the window is closed, and each frame encoded and
+decoded by OpenH264 with the color it had. Nobody is asked: Windows has
+no dialog for this. A real GPU, several displays, display scaling, HDR
+and the border need a real PC: [real-machines.md](real-machines.md).
 
 ## Encoding
 

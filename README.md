@@ -8,13 +8,16 @@ ggvd is made for calls and screen sharing: a packet for each frame at
 once, no B-frames, a bitrate that changes while the stream runs, and a key
 frame on request. The network is the application's.
 
-ggvd is new, and its API will change. Linux is what works; see
-[what runs where](#what-runs-where).
+ggvd is new, and its API will change. Linux is what was run on a real
+machine; macOS and Windows were run in the virtual machines of GitHub
+alone. See [what runs where](#what-runs-where).
 
 ```go
+// Linux. On macOS it is sckit.Open, on Windows wgc.Open.
 source, err := wlcapture.Open(wlcapture.Options{Output: "DP-1"})
 
-// The GPU through VA-API, or else the processor through OpenH264.
+// The GPU through VA-API or VideoToolbox, or else the processor through
+// OpenH264.
 enc, err := auto.NewEncoder(ggvd.EncoderConfig{
 	Width: 1920, Height: 1080, FrameRate: 30, Bitrate: 4_000_000,
 })
@@ -53,7 +56,10 @@ return video.View(videoview.Options{Alt: "Screen of Ada"})
 | `ggvd` | frames, pixel format conversion, and the Source, Encoder and Decoder interfaces |
 | `wlcapture` | captures an output or a window of a Wayland compositor (ext-image-copy-capture) |
 | `portal` | captures what the user picks in the dialog of the desktop (ScreenCast portal, PipeWire) |
+| `sckit` | captures a display or a window of macOS (ScreenCaptureKit) |
+| `wgc` | captures a display or a window of Windows (Windows Graphics Capture) |
 | `vaapi` | H.264 encoder and decoder on the GPU, with VA-API |
+| `videotoolbox` | H.264 encoder and decoder of macOS, with VideoToolbox |
 | `openh264` | H.264 encoder and decoder on the processor, with libopenh264 |
 | `auto` | the encoder and decoder the machine has: the GPU, or else the processor |
 | `h264` | walks the NAL units of a packet, for an RTP payloader |
@@ -72,15 +78,20 @@ and the measurements are in [docs/design.md](docs/design.md).
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
-| Capture | `wlcapture`, run on Hyprland; Sway and other wlroots compositors, niri and COSMIC have its protocol and were not run. `portal`, run with the real portal of Hyprland, a script in place of its dialog; GNOME and KDE have the portal and were not run | not written | not written |
-| Encode and decode on the GPU | `vaapi`: Intel, run; AMD, not run | not written | not written |
-| Encode and decode on the processor | `openh264`, run | `openh264`, never run | `openh264`, never run |
+| Capture | `wlcapture`, run on Hyprland; Sway and other wlroots compositors, niri and COSMIC have its protocol and were not run. `portal`, run with the real portal of Hyprland, a script in place of its dialog; GNOME and KDE have the portal and were not run | `sckit`, run in a virtual machine | `wgc`, run in a virtual machine |
+| Encode and decode on the GPU | `vaapi`: Intel, run; AMD, not run | `videotoolbox`, run in a virtual machine | not written |
+| Encode and decode on the processor | `openh264`, run | `openh264`, run in a virtual machine | `openh264`, run in a virtual machine |
 | Show | `videoview`, run | `videoview`, never run | `videoview`, never run |
 
-"Never run" is code that builds for the system and was not run on it.
-macOS and Windows have no capture and no encoder of the GPU yet: an
-application there has OpenH264 and the widget, and nothing to capture
-with.
+"Run in a virtual machine" is run by the tests on the machines that
+GitHub gives to them, with real pixels: a window that the tests show,
+captured, encoded, decoded and compared. Those machines have one small
+display, nobody to answer a dialog, and on Windows no GPU. No real Mac
+and no real Windows PC has run any of it: what one has to show, with
+the commands, is in [docs/real-machines.md](docs/real-machines.md).
+"Never run" is code that builds for the system and was not run on it:
+the widget, and so the viewer, on macOS and Windows. Windows has no
+encoder of the GPU yet, and OpenH264 encodes there.
 
 At 1920x1080 and 30 frames a second on a laptop of 2020 (Intel Core
 i5-1135G7), `vaapi` takes 5 ms a frame and 4% of one core, and
