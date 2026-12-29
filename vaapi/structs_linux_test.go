@@ -23,6 +23,8 @@ func TestLayout(t *testing.T) {
 		seg   codedSegment
 		proc  pipelineParam
 		prime primeDescriptor
+		dpic  picParamH264
+		dsl   sliceParamH264
 	)
 	for _, c := range []struct {
 		name      string
@@ -36,6 +38,26 @@ func TestLayout(t *testing.T) {
 		{"VAImage.pitches", unsafe.Offsetof(img.pitches), 68},
 		{"VAImage.offsets", unsafe.Offsetof(img.offsets), 80},
 		{"sizeof VAPictureH264", unsafe.Sizeof(pic), 36},
+		{"sizeof VAPictureParameterBufferH264", unsafe.Sizeof(dpic), 672},
+		{"dec pic.picture_width_in_mbs_minus1", unsafe.Offsetof(dpic.widthMbsMinus1), 612},
+		{"dec pic.num_ref_frames", unsafe.Offsetof(dpic.numRefFrames), 618},
+		{"dec pic.seq_fields", unsafe.Offsetof(dpic.seqFields), 620},
+		{"dec pic.pic_init_qp_minus26", unsafe.Offsetof(dpic.picInitQPMinus26), 628},
+		{"dec pic.pic_fields", unsafe.Offsetof(dpic.picFields), 632},
+		{"dec pic.frame_num", unsafe.Offsetof(dpic.frameNum), 636},
+		{"sizeof VAIQMatrixBufferH264", unsafe.Sizeof(iqMatrixH264{}), 240},
+		{"sizeof VASliceParameterBufferH264", unsafe.Sizeof(dsl), 3128},
+		{"dec slice.slice_data_bit_offset", unsafe.Offsetof(dsl.dataBitOffset), 12},
+		{"dec slice.slice_type", unsafe.Offsetof(dsl.sliceType), 16},
+		{"dec slice.slice_beta_offset_div2", unsafe.Offsetof(dsl.betaOffsetDiv2), 24},
+		{"dec slice.RefPicList0", unsafe.Offsetof(dsl.list0), 28},
+		{"dec slice.RefPicList1", unsafe.Offsetof(dsl.list1), 1180},
+		{"dec slice.luma_log2_weight_denom", unsafe.Offsetof(dsl.lumaLog2Denom), 2332},
+		{"dec slice.luma_weight_l0", unsafe.Offsetof(dsl.lumaWeightL0), 2336},
+		{"dec slice.chroma_weight_l0", unsafe.Offsetof(dsl.chromaWeightL0), 2466},
+		{"dec slice.chroma_offset_l0", unsafe.Offsetof(dsl.chromaOffsetL0), 2594},
+		{"dec slice.luma_weight_l1_flag", unsafe.Offsetof(dsl.lumaWeightL1Flag), 2722},
+		{"dec slice.chroma_offset_l1", unsafe.Offsetof(dsl.chromaOffsetL1), 2982},
 		{"sizeof VAEncSequenceParameterBufferH264", unsafe.Sizeof(seq), 1132},
 		{"seq.intra_period", unsafe.Offsetof(seq.intraPeriod), 4},
 		{"seq.bits_per_second", unsafe.Offsetof(seq.bitsPerSecond), 16},

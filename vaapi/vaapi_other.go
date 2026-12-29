@@ -29,3 +29,17 @@ func (*Encoder) ForceKeyFrame() {}
 
 // Close does nothing.
 func (*Encoder) Close() error { return nil }
+
+// Decoder is a VA-API decoder, which there is none of on this system.
+type Decoder struct{}
+
+var _ ggvd.Decoder = (*Decoder)(nil)
+
+// NewDecoder fails: there is no VA-API here.
+func NewDecoder(DecoderOptions) (*Decoder, error) { return nil, errNoVAAPI }
+
+// Decode fails.
+func (*Decoder) Decode(ggvd.Packet) (*ggvd.Frame, error) { return nil, errNoVAAPI }
+
+// Close does nothing.
+func (*Decoder) Close() error { return nil }

@@ -27,3 +27,14 @@ type EncoderOptions struct {
 	// when the device has a video processor.
 	ConvertOnCPU bool
 }
+
+// DecoderOptions are the settings of a decoder.
+type DecoderOptions struct {
+	// Device is the render node to decode on, as in EncoderOptions.
+	Device string
+	// MaxWidth and MaxHeight are the largest picture that is decoded,
+	// 3840x2160 when they are zero. The stream says how large its
+	// pictures are, and each one takes that much GPU memory many times
+	// over: a stream of larger ones is refused as unsupported.
+	MaxWidth, MaxHeight int
+}
