@@ -10,6 +10,7 @@ import (
 	"github.com/ggstaxx/ggvd"
 	"github.com/ggstaxx/ggvd/ggvdtest"
 	"github.com/ggstaxx/ggvd/openh264"
+	"github.com/ggstaxx/ggvd/portal"
 	"github.com/ggstaxx/ggvd/vaapi"
 	"github.com/ggstaxx/ggvd/videoview"
 	"github.com/ggstaxx/ggvd/wlcapture"
@@ -66,9 +67,13 @@ func (p *pipeline) setBitrate(bitsPerSecond int) { p.wantBitrate.Store(int64(bit
 func (p *pipeline) forceKey() { p.wantKey.Store(true) }
 
 // open opens the source.
-func (p *pipeline) open() (ggvd.Source, error) {
-	if p.source == pattern {
+func (p *pipeline) open(ctx context.Context) (ggvd.Source, error) {
+	switch p.source {
+	case pattern:
 		return ggvdtest.NewSource(p.width, p.height, p.frameRate), nil
+	case picker:
+		// The dialog of the desktop, and what the user picks in it.
+		return portal.Open(ctx, portal.Options{Cursor: true})
 	}
 	return wlcapture.Open(wlcapture.Options{Output: p.source, Cursor: true})
 }
@@ -113,9 +118,11 @@ func (p *pipeline) codec(width, height int) (enc ggvd.Encoder, dec ggvd.Decoder,
 // run moves frames until the context ends. It reports the numbers twice
 // a second, and what goes wrong.
 func (p *pipeline) run(ctx context.Context, report func(stats), fail func(string)) {
-	src, err := p.open()
+	src, err := p.open(ctx)
 	if err != nil {
-		fail(err.Error())
+		if ctx.Err() == nil {
+			fail(err.Error())
+		}
 		return
 	}
 	defer src.Close()

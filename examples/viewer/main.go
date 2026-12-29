@@ -5,9 +5,12 @@
 //	go run ./examples/viewer
 //	go run ./examples/viewer -encoder openh264 -size 1920x1080
 //	go run ./examples/viewer -output DP-1
+//	go run ./examples/viewer -pick
 //
 // The source is a test picture unless -output or the list in the window
-// names an output of the Wayland compositor to capture. It shows what an
+// names an output of the Wayland compositor to capture, or -pick or the
+// list asks the desktop for its dialog, in which the user picks a screen
+// or a window. It shows what an
 // application adds to the packages: a goroutine that moves frames, and a
 // videoview.Video that they are shown on.
 package main
@@ -27,13 +30,18 @@ import (
 	"github.com/ggstaxx/ggvd/wlcapture"
 )
 
-// pattern is the name of the source that is the test picture.
-const pattern = "Test picture"
+// The names of the sources that are not outputs: the test picture, and
+// whatever the user picks in the dialog of the desktop.
+const (
+	pattern = "Test picture"
+	picker  = "Pick a screen or a window"
+)
 
 func main() {
 	var s settings
 	output := flag.String("output", "", "an output of the compositor to capture, in place of the test picture")
 	flag.StringVar(&s.encoder, "encoder", "auto", "vaapi, openh264, auto for the first that there is, or none to show the frames as they are")
+	pick := flag.Bool("pick", false, "capture what is picked in the dialog of the desktop, in place of the test picture")
 	size := flag.String("size", "1280x720", "the size of the test picture")
 	flag.IntVar(&s.frameRate, "fps", 30, "the frames a second of the test picture, and what the encoder is told")
 	bitrate := flag.Int("bitrate", 3000, "kbit/s")
@@ -44,7 +52,7 @@ func main() {
 	}
 	s.width, s.height = s.width&^1, s.height&^1
 
-	sources := []string{pattern}
+	sources := []string{pattern, picker}
 	if outputs, err := wlcapture.Outputs(); err == nil {
 		for _, o := range outputs {
 			sources = append(sources, o.Name)
@@ -53,6 +61,9 @@ func main() {
 	source := pattern
 	if *output != "" {
 		source = *output
+	}
+	if *pick {
+		source = picker
 	}
 
 	v := &viewer{
