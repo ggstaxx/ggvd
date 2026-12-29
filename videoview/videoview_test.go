@@ -141,3 +141,101 @@ func TestViewLeavesItsVideo(t *testing.T) {
 		t.Errorf("%d views after the view was unmounted", n)
 	}
 }
+
+// released counts the times a frame is released.
+func released(f *ggvd.Frame) *int {
+	n := new(int)
+	f.OnRelease(func(*ggvd.Frame) { *n++ })
+	return n
+}
+
+func TestTakeCopiesAFrameInMemory(t *testing.T) {
+	v := New()
+	f := frame(ggvd.FormatBGRX, 512, 64, 5)
+	n := released(f)
+	if err := v.Take(f); err != nil {
+		t.Fatal(err)
+	}
+	if *n != 1 {
+		t.Errorf("the frame was released %d times, want once", *n)
+	}
+	if got := ggvdtest.Number(v.front); got != 5 {
+		t.Errorf("the picture shown is frame %d, want 5", got)
+	}
+}
+
+// A frame in GPU memory is kept until another takes its place.
+func TestTakeHoldsAFrameOfTheGPU(t *testing.T) {
+	const xr24 = 0x34325258
+	gpu := func() (*ggvd.Frame, *int) {
+		f := &ggvd.Frame{Format: ggvd.FormatBGRX, Width: 64, Height: 48, DMABuf: &ggvd.DMABuf{FourCC: xr24, Planes: []ggvd.DMABufPlane{{FD: -1, Stride: 256}}}}
+		return f, released(f)
+	}
+	v := New()
+	a, na := gpu()
+	if err := v.Take(a); err != nil {
+		t.Fatal(err)
+	}
+	if w, h := v.Size(); w != 64 || h != 48 {
+		t.Errorf("the size is %dx%d", w, h)
+	}
+	b, nb := gpu()
+	if err := v.Take(b); err != nil {
+		t.Fatal(err)
+	}
+	if *na != 1 || *nb != 0 {
+		t.Errorf("after the second frame the first was released %d times and the second %d", *na, *nb)
+	}
+	if err := v.Show(frame(ggvd.FormatBGRX, 64, 64, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if *nb != 1 {
+		t.Errorf("after a frame was shown the one held was released %d times", *nb)
+	}
+	c, nc := gpu()
+	v.Take(c)
+	v.Clear()
+	if *nc != 1 {
+		t.Errorf("after Clear the frame held was released %d times", *nc)
+	}
+	if w, _ := v.Size(); w != 0 {
+		t.Error("a size after Clear")
+	}
+}
+
+// A window that cannot draw the memory of a frame shows its copy.
+func TestViewCopiesWhatItCannotDraw(t *testing.T) {
+	const xr24 = 0x34325258
+	v := New()
+	f := frame(ggvd.FormatBGRX, 512, 64, 7)
+	f.DMABuf = &ggvd.DMABuf{FourCC: xr24, Planes: []ggvd.DMABufPlane{{FD: -1, Stride: 2048}}}
+	n := released(f)
+	if err := v.Take(f); err != nil {
+		t.Fatal(err)
+	}
+	if *n != 0 {
+		t.Fatal("the frame was released while it is the picture")
+	}
+	w := &view{video: v}
+	v.mu.Lock()
+	ok, old := w.adopt()
+	v.mu.Unlock()
+	old.Release()
+	if ok {
+		t.Fatal("a buffer was drawn without a GPU")
+	}
+	if *n != 1 {
+		t.Errorf("the frame was released %d times, want once", *n)
+	}
+	if got := ggvdtest.Number(v.front); got != 7 {
+		t.Errorf("the picture shown is frame %d, want 7", got)
+	}
+	// From then on frames are copied as they come.
+	g := frame(ggvd.FormatBGRX, 512, 64, 8)
+	g.DMABuf = f.DMABuf
+	ng := released(g)
+	v.Take(g)
+	if *ng != 1 || ggvdtest.Number(v.front) != 8 {
+		t.Errorf("the next frame was released %d times and the picture is frame %d", *ng, ggvdtest.Number(v.front))
+	}
+}
