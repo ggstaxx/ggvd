@@ -13,10 +13,11 @@ import (
 	"github.com/ggstaxx/ggvd/h264"
 	"github.com/ggstaxx/ggvd/openh264"
 	"github.com/ggstaxx/ggvd/vaapi"
+	"github.com/ggstaxx/ggvd/videotoolbox"
 )
 
-// NewEncoder makes an encoder on the GPU, or on the processor when the
-// GPU has none. The error wraps ggvd.ErrUnavailable when the machine has
+// NewEncoder makes an encoder on the GPU, through VA-API on Linux and
+// VideoToolbox on macOS, or on the processor when the GPU has none. The error wraps ggvd.ErrUnavailable when the machine has
 // neither, and says why each was not there.
 func NewEncoder(cfg ggvd.EncoderConfig) (ggvd.Encoder, error) {
 	if cfg.Codec != ggvd.H264 {
@@ -26,11 +27,15 @@ func NewEncoder(cfg ggvd.EncoderConfig) (ggvd.Encoder, error) {
 	if err == nil {
 		return hard, nil
 	}
+	mac, macErr := videotoolbox.NewEncoder(cfg, videotoolbox.EncoderOptions{})
+	if macErr == nil {
+		return mac, nil
+	}
 	soft, softErr := openh264.NewEncoder(cfg, openh264.EncoderOptions{})
 	if softErr == nil {
 		return soft, nil
 	}
-	return nil, errors.Join(err, softErr)
+	return nil, errors.Join(err, macErr, softErr)
 }
 
 // DecoderOptions are the settings of a decoder.
@@ -56,11 +61,15 @@ func NewDecoder(codec ggvd.Codec, o DecoderOptions) (ggvd.Decoder, error) {
 	if err == nil {
 		return &decoder{hard: hard}, nil
 	}
+	mac, macErr := videotoolbox.NewDecoder(videotoolbox.DecoderOptions{})
+	if macErr == nil {
+		return &decoder{hard: mac}, nil
+	}
 	soft, softErr := openh264.NewDecoder(openh264.DecoderOptions{})
 	if softErr == nil {
 		return soft, nil
 	}
-	return nil, errors.Join(err, softErr)
+	return nil, errors.Join(err, macErr, softErr)
 }
 
 // decoder decodes on the GPU until a stream needs the processor.
