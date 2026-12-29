@@ -7,6 +7,7 @@ import (
 
 	"github.com/ggstaxx/ggvd"
 	"github.com/ggstaxx/ggvd/ggvdtest"
+	"github.com/ggstaxx/ggvd/h264"
 	"github.com/ggstaxx/ggvd/openh264"
 	"github.com/ggstaxx/ggvd/vaapi"
 )
@@ -68,6 +69,9 @@ func TestEncode(t *testing.T) {
 				}
 				if want := n == 0 || n == 25; pkt.Key != want {
 					t.Errorf("frame %d: key is %v", n, pkt.Key)
+				}
+				if sps, pps := h264.ParameterSets(pkt.Data); h264.IsKey(pkt.Data) != pkt.Key || (sps != nil && pps != nil) != pkt.Key {
+					t.Errorf("frame %d: a key frame is one with parameter sets and a picture to start at", n)
 				}
 				if pkt.PTS != src.PTS {
 					t.Errorf("frame %d: the packet has time %v", n, pkt.PTS)
