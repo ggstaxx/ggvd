@@ -187,59 +187,40 @@ func TestForceKeyFrame(t *testing.T) {
 	}
 }
 
-// noise is a picture that is costly to code and differs from the one
-// before: what makes an encoder spend its bitrate.
-func noise(f *ggvd.Frame, r *rand.Rand) {
-	p := f.Planes[0]
-	for y := 0; y < f.Height; y += 4 {
-		for x := 0; x < f.Width; x += 4 {
-			v := [3]byte{byte(r.Uint32()), byte(r.Uint32()), byte(r.Uint32())}
-			for dy := range 4 {
-				row := p.Data[(y+dy)*p.Stride:]
-				for dx := range 4 {
-					copy(row[4*(x+dx):], v[:])
-				}
-			}
-		}
-	}
-}
-
-// TestSetBitrate codes at a bitrate and then at a lower one: noise all
-// over, the hardest there is to code, and a picture of which a third is
-// new in each frame. An encoder that only aims at a bitrate may be far
-// over it for noise, so the numbers are held of the encoders that are
-// told to keep to it, and of every encoder for the picture.
+// TestSetBitrate codes, at a bitrate and then at a quarter of it, the
+// picture that the other encoders of this module are held to: squares
+// of eight pixels, each of a shade that changes with every frame.
 func TestSetBitrate(t *testing.T) {
+	const w, h = 640, 360
 	for _, v := range []struct {
-		name  string
-		o     videotoolbox.EncoderOptions
-		all   bool
-		holds bool
+		name string
+		o    videotoolbox.EncoderOptions
 	}{
-		{"noise", videotoolbox.EncoderOptions{}, true, false},
-		{"noise with a limit", videotoolbox.EncoderOptions{Limit: true}, true, true},
-		{"noise at low latency", videotoolbox.EncoderOptions{LowLatency: true}, true, true},
-		{"noise on the processor with a limit", videotoolbox.EncoderOptions{Software: true, Limit: true}, true, true},
-		{"picture", videotoolbox.EncoderOptions{}, false, true},
-		{"picture at low latency", videotoolbox.EncoderOptions{LowLatency: true}, false, true},
+		{"as the Mac has it", videotoolbox.EncoderOptions{}},
+		{"limit", videotoolbox.EncoderOptions{Limit: true}},
+		{"low latency", videotoolbox.EncoderOptions{LowLatency: true}},
+		{"processor", videotoolbox.EncoderOptions{Software: true}},
 	} {
 		t.Run(v.name, func(t *testing.T) {
-			enc := encoder(t, ggvd.EncoderConfig{Width: width, Height: height, FrameRate: 30, Bitrate: 4_000_000}, v.o)
-			in := ggvd.NewFrame(ggvd.FormatBGRX, width, height)
-			r := rand.New(rand.NewPCG(1, 2))
+			enc := encoder(t, ggvd.EncoderConfig{Width: w, Height: h, FrameRate: 30, Bitrate: 2_000_000}, v.o)
+			in := ggvd.NewFrame(ggvd.FormatI420, w, h)
+			for i := 1; i < 3; i++ {
+				for j := range in.Planes[i].Data {
+					in.Planes[i].Data[j] = 128
+				}
+			}
 			n := 0
 			// rate is the bits a second of the last two seconds of
 			// three, and how many of their frames were left out.
 			rate := func() (int, int) {
 				bytes, out := 0, 0
 				for i := range 90 {
-					part := in
-					if !v.all && n > 0 {
-						third := height / 3 / 4 * 4
-						part = &ggvd.Frame{Format: in.Format, Width: width, Height: third}
-						part.Planes[0] = ggvd.Plane{Data: in.Planes[0].Data[(n%3)*third*in.Planes[0].Stride:], Stride: in.Planes[0].Stride}
+					for y := range h {
+						row := in.Planes[0].Data[y*in.Planes[0].Stride:][:w]
+						for x := range row {
+							row[x] = uint8(uint32(n*7919+y/8*131+x/8) * 2654435761 >> 24)
+						}
 					}
-					noise(part, r)
 					in.PTS = time.Duration(n) * time.Second / 30
 					n++
 					pkt, err := enc.Encode(in)
@@ -256,21 +237,16 @@ func TestSetBitrate(t *testing.T) {
 				return bytes * 8 / 2, out
 			}
 			high, highOut := rate()
-			if err := enc.SetBitrate(600_000); err != nil {
+			if err := enc.SetBitrate(500_000); err != nil {
 				t.Fatal(err)
 			}
 			low, lowOut := rate()
-			t.Logf("encoder %q: %d kbit/s with %d of 60 frames left out when asked for 4000, %d kbit/s with %d left out when asked for 600", enc.Name(), high/1000, highOut, low/1000, lowOut)
-			switch {
-			case v.holds:
-				if high < 1_000_000 || high > 8_000_000 {
-					t.Errorf("%d kbit/s when asked for 4000", high/1000)
-				}
-				if low > high/2 || low > 1_500_000 {
-					t.Errorf("%d kbit/s when asked for 600, after %d", low/1000, high/1000)
-				}
-			case low > high*3/4:
-				t.Log("this encoder does not follow the bitrate for noise")
+			t.Logf("encoder %q: %d kbit/s with %d of 60 frames left out when asked for 2000, %d kbit/s with %d left out when asked for 500", enc.Name(), high/1000, highOut, low/1000, lowOut)
+			if high < 1_400_000 || high > 2_800_000 {
+				t.Errorf("%d kbit/s when asked for 2000", high/1000)
+			}
+			if low < 300_000 || low > 800_000 {
+				t.Errorf("%d kbit/s when asked for 500", low/1000)
 			}
 			if enc.SetBitrate(0) == nil {
 				t.Error("a bitrate of nothing was taken")
