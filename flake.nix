@@ -163,13 +163,25 @@
                     # reads their streams back.
                     ffmpeg
                   ]
-                  # vainfo, which lists what a GPU encodes.
-                  ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.libva-utils ];
+                  # vainfo, which lists what a GPU encodes and decodes.
+                  # And dbus-daemon, for the tests that run a bus of
+                  # their own.
+                  ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+                    pkgs.libva-utils
+                    pkgs.dbus
+                  ];
 
                 # The binaries go builds have no run path, so the shell
                 # lends them the libraries.
                 LD_LIBRARY_PATH = lib.makeLibraryPath (runtimeLibraries pkgs);
                 GGVD_OPENH264_LIBRARY = openh264Library pkgs;
+              }
+              # The real portal, which a test of package portal runs on a
+              # bus of its own when GGVD_TEST_HYPRLAND=1 is set in a
+              # Hyprland session.
+              // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+                GGVD_TEST_PORTAL_FRONTEND = "${pkgs.xdg-desktop-portal}/libexec";
+                GGVD_TEST_PORTAL_HYPRLAND = "${pkgs.xdg-desktop-portal-hyprland}";
               }
               // env
             );
