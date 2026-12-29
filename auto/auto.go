@@ -44,6 +44,10 @@ type DecoderOptions struct {
 	// GPU and can give them, as vaapi.DecoderOptions says. Other frames
 	// come in CPU memory.
 	DMABuf bool
+	// MaxWidth and MaxHeight are the largest picture that the GPU
+	// decodes, 3840x2160 when they are zero, as the options of vaapi
+	// and videotoolbox say. A larger one goes to the processor.
+	MaxWidth, MaxHeight int
 }
 
 // NewDecoder makes a decoder for a codec: on the GPU, or on the
@@ -57,11 +61,11 @@ func NewDecoder(codec ggvd.Codec, o DecoderOptions) (ggvd.Decoder, error) {
 	if codec != ggvd.H264 {
 		return nil, fmt.Errorf("auto: %w: no decoder but for H.264", ggvd.ErrUnavailable)
 	}
-	hard, err := vaapi.NewDecoder(vaapi.DecoderOptions{DMABuf: o.DMABuf})
+	hard, err := vaapi.NewDecoder(vaapi.DecoderOptions{DMABuf: o.DMABuf, MaxWidth: o.MaxWidth, MaxHeight: o.MaxHeight})
 	if err == nil {
 		return &decoder{hard: hard}, nil
 	}
-	mac, macErr := videotoolbox.NewDecoder(videotoolbox.DecoderOptions{})
+	mac, macErr := videotoolbox.NewDecoder(videotoolbox.DecoderOptions{MaxWidth: o.MaxWidth, MaxHeight: o.MaxHeight})
 	if macErr == nil {
 		return &decoder{hard: mac}, nil
 	}
