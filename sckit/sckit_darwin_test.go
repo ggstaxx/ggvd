@@ -304,6 +304,32 @@ func TestDisplay(t *testing.T) {
 	}
 }
 
+// Without a display or a window, it is the display with the menu bar,
+// which is where the coordinates start.
+func TestMainDisplay(t *testing.T) {
+	allowed(t)
+	displays, err := Displays()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	f := read(t, s)
+	defer f.Release()
+	for _, d := range displays {
+		if d.X == 0 && d.Y == 0 {
+			if f.Width != d.PixelWidth || f.Height != d.PixelHeight {
+				t.Errorf("a frame of %dx%d, the main display has %dx%d", f.Width, f.Height, d.PixelWidth, d.PixelHeight)
+			}
+			return
+		}
+	}
+	t.Errorf("no display starts at 0,0: %+v", displays)
+}
+
 func TestWindow(t *testing.T) {
 	w := startFixture(t)
 	debug.Store(true)
