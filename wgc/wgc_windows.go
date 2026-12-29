@@ -397,7 +397,7 @@ func (s *Source) start() error {
 		}
 		// CreateForWindow.
 		if hr := call(interop, 3, s.window, uintptr(unsafe.Pointer(&iidCaptureItem)), uintptr(unsafe.Pointer(&s.item))); failed(hr) || s.item == 0 {
-			return hresult(fmt.Sprintf("window %#x is not captured", s.window), hr)
+			return hresult(fmt.Sprintf("window %#x is not one that Windows captures", s.window), hr)
 		}
 	} else {
 		monitor := s.o.Display

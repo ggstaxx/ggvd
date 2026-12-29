@@ -46,7 +46,9 @@ type Options struct {
 	// Display is the ID of a display.
 	Display uintptr
 	// Window is the ID of a window. The frames are the window alone,
-	// whatever covers it, and follow its size.
+	// whatever covers it, and follow its size. Windows captures the
+	// windows of programs: not a window inside another, nor one that
+	// is kept out of the taskbar as a tool window is.
 	Window uintptr
 	// Cursor has the pointer drawn into the frames. Windows before
 	// Windows 10 of May 2020 (2004) draw it whatever this says.

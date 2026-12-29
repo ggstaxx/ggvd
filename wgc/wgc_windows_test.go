@@ -134,8 +134,9 @@ func show(t *testing.T) Window {
 				return
 			}
 		}
-		// WS_EX_TOPMOST and WS_EX_TOOLWINDOW; WS_POPUP and WS_VISIBLE.
-		window, _, err := procCreateWindowEx.Call(0x8|0x80, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(title)), 0x80000000|0x10000000, 100, 100, 400, 300, 0, 0, instance, 0)
+		// WS_EX_TOPMOST; WS_POPUP and WS_VISIBLE. A tool window, which
+		// has no button in the taskbar, is not captured.
+		window, _, err := procCreateWindowEx.Call(0x8, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(title)), 0x80000000|0x10000000, 100, 100, 400, 300, 0, 0, instance, 0)
 		if window == 0 {
 			ready <- made{err: err}
 			return
