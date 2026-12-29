@@ -119,3 +119,8 @@ type Decoder interface {
 // packet it cannot decode before the next key frame. The application asks
 // the sender for one.
 var ErrKeyFrameNeeded = errors.New("ggvd: a key frame is needed")
+
+// ErrUnsupported is what [Decoder.Decode] returns, wrapped, for a stream
+// that is valid and that the decoder does not decode, as one of a profile
+// that a GPU lacks. Another decoder may decode it, from a key frame on.
+var ErrUnsupported = errors.New("ggvd: the stream is not supported")
