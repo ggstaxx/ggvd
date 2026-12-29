@@ -187,11 +187,27 @@ func TestForceKeyFrame(t *testing.T) {
 	}
 }
 
-// TestSetBitrate codes, at a bitrate and then at a quarter of it, the
-// picture that the other encoders of this module are held to: squares
-// of eight pixels, each of a shade that changes with every frame.
+// grain adds to each pixel a little noise of its own, which costs an
+// encoder much when it codes finely and nothing when it codes coarsely:
+// a picture whose bitrate follows what the encoder is asked for.
+func grain(f *ggvd.Frame, r *rand.Rand) {
+	p := f.Planes[0]
+	for y := range f.Height {
+		row := p.Data[y*p.Stride:][:f.Width*4]
+		for x := 0; x < len(row); x += 4 {
+			v := r.Uint32()
+			for c := range 3 {
+				row[x+c] = byte(min(max(int(row[x+c])+int(v>>(8*c)&15)-8, 0), 255))
+			}
+		}
+	}
+}
+
+// TestSetBitrate codes the test picture with grain at a bitrate and then
+// at lower ones, and holds that what comes out follows.
 func TestSetBitrate(t *testing.T) {
-	const w, h = 640, 360
+	const seconds = 4
+	targets := []int{4_000_000, 1_500_000, 600_000}
 	for _, v := range []struct {
 		name string
 		o    videotoolbox.EncoderOptions
@@ -202,52 +218,58 @@ func TestSetBitrate(t *testing.T) {
 		{"processor", videotoolbox.EncoderOptions{Software: true}},
 	} {
 		t.Run(v.name, func(t *testing.T) {
-			enc := encoder(t, ggvd.EncoderConfig{Width: w, Height: h, FrameRate: 30, Bitrate: 2_000_000}, v.o)
-			in := ggvd.NewFrame(ggvd.FormatI420, w, h)
-			for i := 1; i < 3; i++ {
-				for j := range in.Planes[i].Data {
-					in.Planes[i].Data[j] = 128
-				}
-			}
+			in := ggvd.NewFrame(ggvd.FormatBGRX, width, height)
+			r := rand.New(rand.NewPCG(1, 2))
 			n := 0
-			// rate is the bits a second of the last two seconds of
-			// three, and how many of their frames were left out.
-			rate := func() (int, int) {
-				bytes, out := 0, 0
-				for i := range 90 {
-					for y := range h {
-						row := in.Planes[0].Data[y*in.Planes[0].Stride:][:w]
-						for x := range row {
-							row[x] = uint8(uint32(n*7919+y/8*131+x/8) * 2654435761 >> 24)
+			// run codes some seconds and returns the kbit/s of each,
+			// and the frames left out.
+			run := func(enc *videotoolbox.Encoder) (rates []int, out int) {
+				for range seconds {
+					bytes := 0
+					for range 30 {
+						ggvdtest.Draw(in, n)
+						grain(in, r)
+						in.PTS = time.Duration(n) * time.Second / 30
+						n++
+						pkt, err := enc.Encode(in)
+						if err != nil {
+							t.Fatal(err)
 						}
-					}
-					in.PTS = time.Duration(n) * time.Second / 30
-					n++
-					pkt, err := enc.Encode(in)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if i >= 30 {
 						bytes += len(pkt.Data)
 						if len(pkt.Data) == 0 {
 							out++
 						}
 					}
+					rates = append(rates, bytes*8/1000)
 				}
-				return bytes * 8 / 2, out
+				return rates, out
 			}
-			high, highOut := rate()
-			if err := enc.SetBitrate(500_000); err != nil {
-				t.Fatal(err)
+			enc := encoder(t, ggvd.EncoderConfig{Width: width, Height: height, FrameRate: 30, Bitrate: targets[0]}, v.o)
+			var last []int
+			for i, target := range targets {
+				if i > 0 {
+					if err := enc.SetBitrate(target); err != nil {
+						t.Fatal(err)
+					}
+				}
+				rates, out := run(enc)
+				t.Logf("encoder %q asked for %d kbit/s: %v kbit/s in each second, %d frames left out", enc.Name(), target/1000, rates, out)
+				// The second half, when the encoder has had the time
+				// to follow.
+				got := (rates[seconds-1] + rates[seconds-2]) / 2
+				last = append(last, got)
+				if got < target/1000*4/10 || got > target/1000*2 {
+					t.Errorf("%d kbit/s when asked for %d", got, target/1000)
+				}
 			}
-			low, lowOut := rate()
-			t.Logf("encoder %q: %d kbit/s with %d of 60 frames left out when asked for 2000, %d kbit/s with %d left out when asked for 500", enc.Name(), high/1000, highOut, low/1000, lowOut)
-			if high < 1_400_000 || high > 2_800_000 {
-				t.Errorf("%d kbit/s when asked for 2000", high/1000)
+			if last[2] >= last[0]*6/10 {
+				t.Errorf("%d kbit/s when asked for %d, after %d when asked for %d", last[2], targets[2]/1000, last[0], targets[0]/1000)
 			}
-			if low < 300_000 || low > 800_000 {
-				t.Errorf("%d kbit/s when asked for 500", low/1000)
-			}
+			// An encoder that starts at the lowest, to tell a change
+			// that is not followed from a bitrate that is not.
+			fresh := encoder(t, ggvd.EncoderConfig{Width: width, Height: height, FrameRate: 30, Bitrate: targets[2]}, v.o)
+			rates, out := run(fresh)
+			t.Logf("encoder %q made for %d kbit/s: %v kbit/s in each second, %d frames left out", fresh.Name(), targets[2]/1000, rates, out)
 			if enc.SetBitrate(0) == nil {
 				t.Error("a bitrate of nothing was taken")
 			}
