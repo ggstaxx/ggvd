@@ -14,12 +14,10 @@ ggvd is new, and its API will change. Linux is what works; see
 ```go
 source, err := wlcapture.Open(wlcapture.Options{Output: "DP-1"})
 
-cfg := ggvd.EncoderConfig{Width: 1920, Height: 1080, FrameRate: 30, Bitrate: 4_000_000}
-var enc ggvd.Encoder
-enc, err = vaapi.NewEncoder(cfg, vaapi.EncoderOptions{}) // the GPU
-if errors.Is(err, ggvd.ErrUnavailable) {
-	enc, err = openh264.NewEncoder(cfg, openh264.EncoderOptions{}) // the processor
-}
+// The GPU through VA-API, or else the processor through OpenH264.
+enc, err := auto.NewEncoder(ggvd.EncoderConfig{
+	Width: 1920, Height: 1080, FrameRate: 30, Bitrate: 4_000_000,
+})
 
 for {
 	frame, err := source.ReadFrame(ctx)
@@ -56,6 +54,7 @@ return video.View(videoview.Options{Alt: "Screen of Ada"})
 | `wlcapture` | captures an output or a window of a Wayland compositor (ext-image-copy-capture) |
 | `vaapi` | H.264 encoder on the GPU, with VA-API |
 | `openh264` | H.264 encoder and decoder on the processor, with libopenh264 |
+| `auto` | the encoder and decoder the machine has: the GPU, or else the processor |
 | `h264` | walks the NAL units of a packet, for an RTP payloader |
 | `videoview` | a ggui widget that shows frames |
 | `ggvdtest` | test pictures, a source of them, PSNR |

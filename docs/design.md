@@ -80,8 +80,9 @@ captured to the pixel, and at 30 pictures a second none is torn. Two
 things about Hyprland showed: a capture of a still screen waits for the
 next change, which is what `ReadFrame` wants, and a new surface is faded
 in over most of a second, so the first frames of a capture are not yet
-the picture. Capturing a window is written and was not run. DMA-BUF
-buffers, which would spare the copy, are not written.
+the picture. Capturing a window was run once by hand, on the window of
+the viewer example, and has no test. DMA-BUF buffers, which would spare
+the copy, are not written.
 
 The portal backend is not written yet.
 
@@ -357,7 +358,7 @@ Run on the machine above, and on nothing else:
 
 Not run: anything on macOS or Windows, where the packages are only
 checked to build (`go vet` with GOOS set); AMD and NVIDIA GPUs; GNOME
-and KDE; capturing a window; OpenH264 versions other than 2.7.0, whose
+and KDE; OpenH264 versions other than 2.7.0, whose
 layouts were read from their headers. Not written: the portal and
 PipeWire, DMA-BUF paths, hardware decoding, the macOS and Windows
 backends. What this document says about those is a plan or a reading of
