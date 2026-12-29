@@ -97,8 +97,9 @@ is for a consumer that takes the DMA-BUF.
 Package `portal` is the portal backend: the D-Bus side with
 github.com/godbus/dbus, which is pure Go, and libpipewire through purego,
 on a goroutine locked to its thread that iterates the loop itself. It
-asks for raw video in BGRx, BGRA, RGBx or RGBA, in memory it can map,
-copies each buffer to a frame, and drops a frame nobody read when the
+asks for raw video in BGRx, BGRA, RGBx or RGBA, in memory it can map
+(or in GPU memory, below), copies each buffer to a frame, and drops a
+frame nobody read when the
 next comes. A restore token is kept for the next time. Run, in parts:
 
 - The PipeWire side, against a node of GStreamer test pictures on the
@@ -130,14 +131,45 @@ a second on that output:
 - Close ends a read that waits;
 - an Open with the restore token gives the output again without the
   picker running, and a new token;
-- a picker that names nothing is `ErrCancelled`.
+- a picker that names nothing is `ErrCancelled`;
+- the same again with frames in GPU memory.
 
 `GGVD_TEST_HYPRLAND=1 go test ./portal` runs it in the development shell
 of the flake, which says where the two programs are. The dialog itself,
 with a person choosing, is `TestRealPortal` (`GGVD_TEST_PORTAL=1`), and
 was not run by a person yet; neither were the portals of GNOME and KDE.
 
-DMA-BUF buffers and the cursor as metadata are not taken.
+With `portal.Options.DMABuf` the frames are DMA-BUFs (run, in the same
+test): the buffer of the desktop itself, with the linear modifier,
+mapped so that it can still be read. Nothing is copied. A frame keeps
+its buffer until it is released, and the desktop goes on with the
+others: Hyprland's portal gave four, and a reader that kept one frame
+while it read the next still got every picture.
+
+How the stream asks matters more than it should. PipeWire has a stream
+offer both kinds of memory, and the two sides settle on the first that
+fits. Run, that is not what happens:
+
+- offered GPU memory and mapped memory, in either order, the portal of
+  Hyprland gave mapped memory, which it reads back from the GPU and
+  warns about;
+- offered GPU memory alone it gave DMA-BUFs;
+- offered GPU memory alone, a node that has none (GStreamer's
+  pipewiresink) fails, and so does its own stream: the source of the
+  video stops for good, which no fallback after the fact repairs.
+
+So the stream first asks the node what it offers (the registry, a proxy
+of the node, its EnumFormat parameters), and then offers GPU memory
+alone if the node has it with the linear modifier, and mapped memory
+alone if not. Other modifiers are not asked for: a window draws linear
+memory, an encoder takes it, and it can be mapped.
+
+The cursor as metadata is not taken: it is drawn into the frames.
+
+A frame's time is that of the header of its buffer, counted from the
+first frame, for as long as the headers have times that go forward, and
+the clock's otherwise: GStreamer sends zero with its first buffer, which
+used to put the first frame after the second.
 
 An application that wants the user's consent and every desktop takes the
 portal. One that draws its own picker on a compositor that allows it, or
@@ -566,6 +598,6 @@ asking it for each picture at once, as the others are asked, makes it
 fail at the fourth); the dialog of the portal with a person choosing
 (the real portal of Hyprland was run with a script for its dialog, see
 Capture). Not
-written: DMA-BUFs from the portal, B frames and interlace in the GPU
+written: B frames and interlace in the GPU
 decoder, the macOS and Windows backends. What this document says about those is a plan or a reading of
 documentation, and the sections say which.

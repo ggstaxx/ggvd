@@ -87,7 +87,8 @@ i5-1135G7), `vaapi` takes 5 ms a frame and 4% of one core, and
 `openh264` takes 13 ms and more than a whole core. OpenH264 is the
 fallback, and a good one up to 1280x720. With `wlcapture.Options.DMABuf`
 the captured frames stay in GPU memory and `vaapi` encodes them without
-a copy; that needs libgbm.
+a copy; that needs libgbm. `portal.Options.DMABuf` does the same with
+what the user picked, where the desktop gives DMA-BUFs (Hyprland does).
 
 Decoding a 1280x720 stream at 30 frames a second takes `vaapi` 4% of one
 core and `openh264` 24%; nine at once take 22% and more than a whole
