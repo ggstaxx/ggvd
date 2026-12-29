@@ -6,6 +6,7 @@
 package auto
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 
@@ -56,7 +57,11 @@ type DecoderOptions struct {
 //
 // A GPU decodes less than the codec has. When a stream turns out to be
 // one that it does not decode, the decoder goes on with the processor
-// from the next key frame, which it asks for with ggvd.ErrKeyFrameNeeded.
+// from the next key frame, which it asks for with ggvd.ErrKeyFrameNeeded,
+// and comes back to the GPU at the key frame of a stream with other
+// parameters, as one of another size. A stream that the processor does
+// not decode either is refused with ggvd.ErrUnsupported, once two of
+// its key frames have failed.
 func NewDecoder(codec ggvd.Codec, o DecoderOptions) (ggvd.Decoder, error) {
 	if codec != ggvd.H264 {
 		return nil, fmt.Errorf("auto: %w: no decoder but for H.264", ggvd.ErrUnavailable)
@@ -76,16 +81,39 @@ func NewDecoder(codec ggvd.Codec, o DecoderOptions) (ggvd.Decoder, error) {
 	return nil, errors.Join(err, macErr, softErr)
 }
 
-// decoder decodes on the GPU until a stream needs the processor.
+// decoder decodes on the GPU, and on the processor the streams that the
+// GPU refuses.
 type decoder struct {
 	hard ggvd.Decoder
+	// soft is the decoder of the processor while a stream is with it.
 	soft ggvd.Decoder
 	// wait says that the processor has not had a key frame yet.
 	wait bool
+	// refused are the sequence parameters of the stream that the GPU
+	// refused, and why: it is asked again when a key frame brings
+	// others. sps are those of the last key frame.
+	sps, refused []byte
+	why          error
+	// failed counts the key frames in a row that the processor did not
+	// decode either. The first may be damage; after the second the
+	// stream is one that nothing here decodes.
+	failed int
 }
 
 func (d *decoder) Decode(packet ggvd.Packet) (*ggvd.Frame, error) {
-	if d.hard != nil {
+	key := h264.IsKey(packet.Data)
+	if key {
+		if sps, _ := h264.ParameterSets(packet.Data); sps != nil {
+			d.sps = append(d.sps[:0], sps...)
+		}
+		if d.soft != nil && !bytes.Equal(d.sps, d.refused) {
+			// Another stream than the one that was refused: the GPU
+			// is asked again.
+			d.soft.Close()
+			d.soft, d.failed = nil, 0
+		}
+	}
+	if d.soft == nil {
 		f, err := d.hard.Decode(packet)
 		if !errors.Is(err, ggvd.ErrUnsupported) {
 			return f, err
@@ -97,21 +125,47 @@ func (d *decoder) Decode(packet ggvd.Packet) (*ggvd.Frame, error) {
 			// Nothing else decodes it either.
 			return nil, errors.Join(err, softErr)
 		}
-		d.hard.Close()
-		d.hard, d.soft, d.wait = nil, soft, true
+		d.soft, d.wait, d.why = soft, true, err
+		d.refused = append(d.refused[:0], d.sps...)
 	}
 	if d.wait {
-		if !h264.IsKey(packet.Data) {
-			return nil, fmt.Errorf("auto: %w", ggvd.ErrKeyFrameNeeded)
+		if !key {
+			return nil, d.missing()
 		}
 		d.wait = false
 	}
-	return d.soft.Decode(packet)
+	f, err := d.soft.Decode(packet)
+	switch {
+	case err == nil:
+		if key {
+			d.failed = 0
+		}
+	case key:
+		// A key frame refers to nothing, so what is wrong with it is
+		// in itself.
+		d.failed++
+		d.wait = true
+		return nil, d.missing()
+	case d.failed > 1:
+		return nil, d.missing()
+	}
+	return f, err
+}
+
+// missing is the error for a packet that the processor does not decode:
+// a request for a key frame, until two key frames in a row were not
+// decoded either. Then the stream is one that neither decoder takes,
+// and another key frame of it would not help.
+func (d *decoder) missing() error {
+	if d.failed > 1 {
+		return fmt.Errorf("auto: %w: neither the GPU nor the processor decodes this stream: %w", ggvd.ErrUnsupported, d.why)
+	}
+	return fmt.Errorf("auto: %w", ggvd.ErrKeyFrameNeeded)
 }
 
 func (d *decoder) Close() error {
-	if d.hard != nil {
-		return d.hard.Close()
+	if d.soft != nil {
+		d.soft.Close()
 	}
-	return d.soft.Close()
+	return d.hard.Close()
 }
