@@ -201,11 +201,18 @@ func (e *Encoder) destroy() {
 func (e *Encoder) upload(frame *ggvd.Frame) error {
 	v := e.d.va
 	if e.proc != nil && frame.Format.IsRGB() {
-		if e.process(frame) == nil {
+		err := e.process(frame)
+		if err == nil {
 			return nil
 		}
 		// A processor that fails once is not asked again.
 		e.closeProcessor()
+		if !frame.InMemory() {
+			return err
+		}
+	}
+	if !frame.InMemory() {
+		return errors.New("vaapi: a frame that is in GPU memory alone needs a device with a video processor, and a format of red, green and blue")
 	}
 	var img image
 	if err := e.d.check("vaDeriveImage", dl.Call(v.deriveImage, e.dpy(), uintptr(e.input), uintptr(unsafe.Pointer(&img)))); err != nil {
@@ -284,9 +291,6 @@ func (e *Encoder) Encode(frame *ggvd.Frame) (ggvd.Packet, error) {
 	}
 	if frame.Width != e.cfg.Width || frame.Height != e.cfg.Height {
 		return ggvd.Packet{}, fmt.Errorf("vaapi: a frame of %dx%d for an encoder of %dx%d", frame.Width, frame.Height, e.cfg.Width, e.cfg.Height)
-	}
-	if !frame.InMemory() {
-		return ggvd.Packet{}, errors.New("vaapi: the frame is not in CPU memory")
 	}
 	if err := e.upload(frame); err != nil {
 		return ggvd.Packet{}, err

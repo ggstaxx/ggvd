@@ -22,6 +22,7 @@ func TestLayout(t *testing.T) {
 		ph    packedHeaderParam
 		seg   codedSegment
 		proc  pipelineParam
+		prime primeDescriptor
 	)
 	for _, c := range []struct {
 		name      string
@@ -69,6 +70,11 @@ func TestLayout(t *testing.T) {
 		{"sizeof VAEncPackedHeaderParameterBuffer", unsafe.Sizeof(ph), 28},
 		{"sizeof VACodedBufferSegment", unsafe.Sizeof(seg), 48},
 		{"sizeof VARectangle", unsafe.Sizeof(rectangle{}), 8},
+		{"sizeof VADRMPRIMESurfaceDescriptor", unsafe.Sizeof(prime), 312},
+		{"prime.objects", unsafe.Offsetof(prime.objects), 16},
+		{"prime.num_layers", unsafe.Offsetof(prime.numLayers), 80},
+		{"prime.layers", unsafe.Offsetof(prime.layers), 84},
+		{"sizeof prime.layers[0]", unsafe.Sizeof(prime.layers[0]), 56},
 		{"sizeof VAProcColorProperties", unsafe.Sizeof(colorProperties{}), 8},
 		{"sizeof VAProcPipelineParameterBuffer", unsafe.Sizeof(proc), 224},
 		{"proc.surface_region", unsafe.Offsetof(proc.surfaceRegion), 8},
