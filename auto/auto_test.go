@@ -9,6 +9,7 @@ import (
 	"github.com/ggstaxx/ggvd/auto"
 	"github.com/ggstaxx/ggvd/ggvdtest"
 	"github.com/ggstaxx/ggvd/h264"
+	"github.com/ggstaxx/ggvd/vaapi"
 )
 
 func TestEncodeDecode(t *testing.T) {
@@ -66,6 +67,12 @@ func TestDecoderFallsBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Without a decoder on the GPU there is nothing to fall back from.
+	hard, err := vaapi.NewDecoder(vaapi.DecoderOptions{})
+	if err != nil {
+		t.Skip(err)
+	}
+	hard.Close()
 	dec, err := auto.NewDecoder(ggvd.H264, auto.DecoderOptions{})
 	if errors.Is(err, ggvd.ErrUnavailable) {
 		t.Skip(err)
