@@ -92,6 +92,7 @@ var (
 	CGRectMakeWithDictionaryRepresentation func(dict uintptr, rect *Rect) bool
 	CGPreflightScreenCaptureAccess         func() bool
 	CGRequestScreenCaptureAccess           func() bool
+	CGMainDisplayID                        func() uint32
 	CGDisplayCopyDisplayMode               func(display uint32) uintptr
 	CGDisplayModeGetPixelWidth             func(mode uintptr) int
 	CGDisplayModeGetPixelHeight            func(mode uintptr) int
@@ -210,6 +211,7 @@ func load() error {
 		{&CGRectMakeWithDictionaryRepresentation, CoreGraphics, "CGRectMakeWithDictionaryRepresentation"},
 		{&CGPreflightScreenCaptureAccess, CoreGraphics, "CGPreflightScreenCaptureAccess"},
 		{&CGRequestScreenCaptureAccess, CoreGraphics, "CGRequestScreenCaptureAccess"},
+		{&CGMainDisplayID, CoreGraphics, "CGMainDisplayID"},
 		{&CGDisplayCopyDisplayMode, CoreGraphics, "CGDisplayCopyDisplayMode"},
 		{&CGDisplayModeGetPixelWidth, CoreGraphics, "CGDisplayModeGetPixelWidth"},
 		{&CGDisplayModeGetPixelHeight, CoreGraphics, "CGDisplayModeGetPixelHeight"},
