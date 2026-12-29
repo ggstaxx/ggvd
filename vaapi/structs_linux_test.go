@@ -1,0 +1,78 @@
+//go:build linux
+
+package vaapi
+
+import (
+	"testing"
+	"unsafe"
+)
+
+// The sizes and offsets a C compiler gives for libva 2.24 (VA-API 1.24)
+// on x86-64, which are those of arm64 as well.
+func TestLayout(t *testing.T) {
+	var (
+		img   image
+		pic   pictureH264
+		seq   seqParam
+		pp    picParam
+		slice sliceParam
+		rc    miscRateControlParam
+		fr    miscFrameRateParam
+		hrd   miscHRDParam
+		ph    packedHeaderParam
+		seg   codedSegment
+	)
+	for _, c := range []struct {
+		name      string
+		got, want uintptr
+	}{
+		{"sizeof VAConfigAttrib", unsafe.Sizeof(configAttrib{}), 8},
+		{"sizeof VASurfaceAttrib", unsafe.Sizeof(surfaceAttrib{}), 24},
+		{"sizeof VAImage", unsafe.Sizeof(img), 120},
+		{"VAImage.buf", unsafe.Offsetof(img.buf), 52},
+		{"VAImage.data_size", unsafe.Offsetof(img.dataSize), 60},
+		{"VAImage.pitches", unsafe.Offsetof(img.pitches), 68},
+		{"VAImage.offsets", unsafe.Offsetof(img.offsets), 80},
+		{"sizeof VAPictureH264", unsafe.Sizeof(pic), 36},
+		{"sizeof VAEncSequenceParameterBufferH264", unsafe.Sizeof(seq), 1132},
+		{"seq.intra_period", unsafe.Offsetof(seq.intraPeriod), 4},
+		{"seq.bits_per_second", unsafe.Offsetof(seq.bitsPerSecond), 16},
+		{"seq.picture_width_in_mbs", unsafe.Offsetof(seq.pictureWidthInMBs), 24},
+		{"seq.seq_fields", unsafe.Offsetof(seq.seqFields), 28},
+		{"seq.offset_for_ref_frame", unsafe.Offsetof(seq.offsetForRefFrame), 44},
+		{"seq.frame_cropping_flag", unsafe.Offsetof(seq.frameCroppingFlag), 1068},
+		{"seq.frame_crop_right_offset", unsafe.Offsetof(seq.cropRight), 1076},
+		{"seq.frame_crop_bottom_offset", unsafe.Offsetof(seq.cropBottom), 1084},
+		{"seq.vui_parameters_present_flag", unsafe.Offsetof(seq.vuiPresent), 1088},
+		{"seq.vui_fields", unsafe.Offsetof(seq.vuiFields), 1092},
+		{"seq.num_units_in_tick", unsafe.Offsetof(seq.numUnitsInTick), 1108},
+		{"seq.time_scale", unsafe.Offsetof(seq.timeScale), 1112},
+		{"sizeof VAEncPictureParameterBufferH264", unsafe.Sizeof(pp), 648},
+		{"pic.ReferenceFrames", unsafe.Offsetof(pp.referenceFrames), 36},
+		{"pic.coded_buf", unsafe.Offsetof(pp.codedBuf), 612},
+		{"pic.frame_num", unsafe.Offsetof(pp.frameNum), 620},
+		{"pic.pic_init_qp", unsafe.Offsetof(pp.picInitQP), 622},
+		{"pic.pic_fields", unsafe.Offsetof(pp.picFields), 628},
+		{"sizeof VAEncSliceParameterBufferH264", unsafe.Sizeof(slice), 3140},
+		{"slice.slice_type", unsafe.Offsetof(slice.sliceType), 12},
+		{"slice.idr_pic_id", unsafe.Offsetof(slice.idrPicID), 14},
+		{"slice.direct_spatial_mv_pred_flag", unsafe.Offsetof(slice.directSpatialMVPred), 32},
+		{"slice.RefPicList0", unsafe.Offsetof(slice.refPicList0), 36},
+		{"slice.RefPicList1", unsafe.Offsetof(slice.refPicList1), 1188},
+		{"slice.cabac_init_idc", unsafe.Offsetof(slice.cabacInitIDC), 3118},
+		{"slice.slice_beta_offset_div2", unsafe.Offsetof(slice.sliceBetaOffset), 3122},
+		{"sizeof rate control", unsafe.Sizeof(rc), 4 + 60},
+		{"rate control.rc_flags", unsafe.Offsetof(rc.rcFlags), 4 + 24},
+		{"sizeof frame rate", unsafe.Sizeof(fr), 4 + 24},
+		{"sizeof HRD", unsafe.Sizeof(hrd), 4 + 24},
+		{"sizeof VAEncPackedHeaderParameterBuffer", unsafe.Sizeof(ph), 28},
+		{"sizeof VACodedBufferSegment", unsafe.Sizeof(seg), 48},
+		{"segment.status", unsafe.Offsetof(seg.status), 8},
+		{"segment.buf", unsafe.Offsetof(seg.buf), 16},
+		{"segment.next", unsafe.Offsetof(seg.next), 24},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s is %d, and %d in C", c.name, c.got, c.want)
+		}
+	}
+}
