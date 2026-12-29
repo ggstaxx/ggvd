@@ -101,6 +101,14 @@ go run ./examples/viewer -encoder openh264 -size 1920x1080
 It encodes a test picture, or an output chosen in its window, decodes it
 again, and shows the result with what it cost.
 
+```sh
+go run -tags ggfxzig ./examples/viewer -encoder none -output NAME
+```
+
+shows an output as it is captured, drawn from GPU memory without a copy:
+`videoview.Video.Take` does that when ggfx runs its Vulkan driver, which
+the tag builds in.
+
 ## Development
 
 `nix develop` gives Go, the tools, ffmpeg, and the libraries on the

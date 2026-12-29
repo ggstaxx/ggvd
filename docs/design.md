@@ -378,14 +378,32 @@ lacks what they need, so an application tries one after another.
 Beside them, `h264` walks the NAL units of a packet, which is where an
 RTP payloader starts, and `videoview` is the ggui widget: a `Video` takes
 frames from any goroutine and its views draw the last one, through a
-texture written from CPU memory.
+texture written from CPU memory, or from the memory of the frame (see
+below).
 
 GPU memory is in the interface from the start: capture gives DMA-BUFs,
 VA-API takes them, and ggfx shows them (`NewExternalDMABufImage`), so a
 frame can go from the compositor to the encoder and to the window
-without touching the processor. The first half is written and run,
-`wlcapture` to `vaapi`. The second is not: `videoview` uploads from CPU
-memory, and `portal` takes no DMA-BUFs from PipeWire. On macOS the
+without touching the processor. Both halves are written and run, from
+`wlcapture`: to `vaapi`, and to the window with `Video.Take`. `portal`
+takes no DMA-BUFs from PipeWire yet.
+
+`Video.Take` takes a frame over, where `Show` copies it. A frame with a
+DMA-BUF of red, green and blue becomes an image of ggfx
+(`NewExternalDMABufImage`) for each view that paints it, and goes back
+to its source when another frame has taken its place and the GPU is done
+with the image, so the source lends several frames at once, as
+`wlcapture` does with its four buffers. ggfx draws a DMA-BUF with its
+Vulkan driver alone, which a program has when it is built with the tag
+`ggfxzig`; the default driver of ggui is OpenGL, with which the first
+frame is refused, and that frame and all after it are copied as `Show`
+copies them. `Video.Direct` tells which of the two happens. Run with
+both drivers on this machine, the viewer on one headless output showing
+another that played the test pictures, and its output captured: the
+pictures are in their place, in order, 30 a second, and as close to what
+was drawn as the copied ones (the comparison is of a picture scaled down
+by the window, so it tells that the colours and the order of the
+channels are right, and not more). On macOS the
 same role is an IOSurface and on Windows a Direct3D texture; `Frame` will
 grow a field for each when those backends are written.
 
@@ -408,7 +426,9 @@ Run on the machine above, and on nothing else:
   memory alone, which VA-API can only take without a copy.
 - `videoview`: with ggui's probe, which has no GPU; and once by hand,
   the viewer example running on a headless output that was then
-  captured, which showed the decoded pictures, 30 a second.
+  captured, which showed the decoded pictures, 30 a second. Frames
+  drawn from GPU memory were run the same way, by hand, and have unit
+  tests only for who releases them.
 - The measurements in this document.
 
 Not run: anything on macOS or Windows, where the packages are only
@@ -416,6 +436,6 @@ checked to build (`go vet` with GOOS set); AMD and NVIDIA GPUs; GNOME
 and KDE; OpenH264 versions other than 2.7.0, whose
 layouts were read from their headers; the real portal and its dialog,
 of which each part was run against a stand-in (see Capture). Not
-written: DMA-BUFs from the portal and to the window, hardware decoding,
+written: DMA-BUFs from the portal, hardware decoding,
 the macOS and Windows backends. What this document says about those is a plan or a reading of
 documentation, and the sections say which.
