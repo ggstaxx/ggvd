@@ -27,12 +27,19 @@ func TestCaptureEncodeDecode(t *testing.T) {
 		// which the compositor fades the screen in over a wallpaper,
 		// with a hundred soft ones.
 		floor float64
-		make  func(ggvd.EncoderConfig) (ggvd.Encoder, error)
+		// gpu has the frames captured into GPU memory, and given to
+		// the encoder without their pixels in CPU memory: it can only
+		// take them as they are.
+		gpu  bool
+		make func(ggvd.EncoderConfig) (ggvd.Encoder, error)
 	}{
-		{"vaapi", 32, func(cfg ggvd.EncoderConfig) (ggvd.Encoder, error) {
+		{"vaapi", 32, false, func(cfg ggvd.EncoderConfig) (ggvd.Encoder, error) {
 			return vaapi.NewEncoder(cfg, vaapi.EncoderOptions{Profile: vaapi.High})
 		}},
-		{"openh264", 18, func(cfg ggvd.EncoderConfig) (ggvd.Encoder, error) {
+		{"vaapi from GPU memory", 32, true, func(cfg ggvd.EncoderConfig) (ggvd.Encoder, error) {
+			return vaapi.NewEncoder(cfg, vaapi.EncoderOptions{Profile: vaapi.High})
+		}},
+		{"openh264", 18, false, func(cfg ggvd.EncoderConfig) (ggvd.Encoder, error) {
 			return openh264.NewEncoder(cfg, openh264.EncoderOptions{})
 		}},
 	}
@@ -44,7 +51,7 @@ func TestCaptureEncodeDecode(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer screen.Close()
-			src, err := wlcapture.Open(wlcapture.Options{Output: output})
+			src, err := wlcapture.Open(wlcapture.Options{Output: output, DMABuf: c.gpu})
 			if errors.Is(err, ggvd.ErrUnavailable) {
 				t.Skip(err)
 			}
@@ -85,8 +92,16 @@ func TestCaptureEncodeDecode(t *testing.T) {
 				if err != nil {
 					t.Fatalf("after %d frames: %v", checked, err)
 				}
+				if c.gpu && f.DMABuf == nil {
+					f.Release()
+					t.Skip("the frames are not in GPU memory")
+				}
+				in := f
+				if c.gpu {
+					in = &ggvd.Frame{Format: f.Format, Width: f.Width, Height: f.Height, PTS: f.PTS, DMABuf: f.DMABuf}
+				}
 				start := time.Now()
-				pkt, err := enc.Encode(f)
+				pkt, err := enc.Encode(in)
 				f.Release()
 				if err != nil {
 					t.Fatal(err)
