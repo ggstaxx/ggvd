@@ -25,8 +25,11 @@ was run from what was only read.
 Everything marked "run" below was run on one laptop: an Intel Core
 i5-1135G7 (4 cores, 8 threads) with Iris Xe graphics, NixOS, Linux 6.18,
 Hyprland 0.57.2, PipeWire 1.6, Mesa 26.3, Go 1.27.4. It has no NVIDIA or
-AMD GPU, and no macOS or Windows was at hand: what is said about those is
-from documentation and source, and is marked so.
+AMD GPU. No Mac and no Windows PC was at hand: what is marked "run in a
+virtual machine" was run by the tests on the machines that GitHub gives
+to them (macOS 26 on Apple silicon; Windows Server 2025 without a GPU),
+and [real-machines.md](real-machines.md) lists what only a real one can
+show.
 
 ## Capture
 
@@ -266,8 +269,8 @@ and the border need a real PC: [real-machines.md](real-machines.md).
 | Vulkan Video | Linux, Windows: AMD, NVIDIA | no encode on Intel | later |
 | NVENC | NVIDIA | no | later |
 | V4L2 stateful | ARM boards | no | later |
-| VideoToolbox | macOS | no | the encoder on macOS |
-| Media Foundation | Windows | no | the encoder on Windows |
+| VideoToolbox | macOS | in a virtual machine | chosen: the encoder and decoder on macOS |
+| Media Foundation | Windows | its software encoder, in a probe | later: the encoder of the GPU on Windows |
 | libx264 | everywhere | as a yardstick | no: GPL |
 | libavcodec | everywhere | as a yardstick | no: see below |
 | go.264 | pure Go | yes | no for encoding: see below |
@@ -361,15 +364,66 @@ versioned structures; **V4L2** stateful encoders are what Raspberry Pi
 and Rockchip boards have, driven by ioctls alone. Neither could be run
 here.
 
-**VideoToolbox** (not run) fits the interface as it is:
-`VTCompressionSession` with `RealTime`, `AllowFrameReordering` off,
-`AverageBitRate` set while it runs, and `ForceKeyFrame` given with a
-frame. It is a C API.
+**VideoToolbox** fits the interface as it is: a `VTCompressionSession`
+with `RealTime`, `AllowFrameReordering` off, `AverageBitRate` set while
+it runs, and `ForceKeyFrame` given with a frame. It is a C API, called
+through purego; its callback comes on a thread of the system.
+`videotoolbox` asks for each frame to be finished before `Encode`
+returns (`CompleteFrames`), so a packet belongs to the frame that was
+given, and writes the packet as a byte stream with the parameter sets
+before a key frame. A frame that has its `CVPixelBuffer`, as those of
+`sckit` do, is encoded from it without a copy, BGRA as it is; others are
+converted to NV12 into a buffer of the encoder. `EncoderOptions` choose
+the profile, the processor or the hardware, the rate control that macOS
+has for calls (`LowLatency`, from macOS 11.3, which may leave frames
+out to hold the bitrate), and a limit of one and a half times the
+bitrate in any second (`Limit`).
 
-**Media Foundation** (not run): the H.264 encoder transforms take
+Run on the Macs of GitHub (Apple silicon, virtual: the encoder is
+"paravirtualized ave.avc", which VideoToolbox calls hardware, and says
+nothing of what the encoder of a real Mac does):
+
+| 1280x720, 30 a second | Encode a frame | Decode a frame |
+|---|---|---|
+| hardware | 6 ms (the longest of 60: 30 to 60 ms, the first) | 2.5 ms |
+| processor | 12 to 14 ms | 2 ms |
+| low latency (`h264.rtvc`) | 8 to 9 ms | 2.5 ms |
+
+Every frame had its packet when `Encode` returned, and every packet its
+picture when `Decode` returned, in High, Main and Constrained Baseline.
+The first frame of an encoder takes long: 270 to 380 ms when it was the
+first frame of a captured display. The bitrate is followed within a
+second: asked for 4000, 1500 and then 600 kbit/s, the hardware encoder
+gave 4431, 3873, 4036, 3959, then 1462, 1531, 1524, 1496, then 612,
+592, 606, 595 kbit/s in the seconds that followed, with no frame left
+out, and the low latency one much the same; the encoder of the
+processor fell too far at first when asked for 1500 (557, 744, 884,
+922 kbit/s) and held 600. A picture that cannot be coded
+at the bitrate at all, noise in every block, is coded far over it
+(13 to 18 Mbit/s for 4) by the hardware and the processor encoders,
+with or without `Limit`, since they leave no frame out; the low latency
+one leaves out most frames instead (52 of 60). A forced key frame is
+the next packet. A display of 1024x768 captured by `sckit` was encoded
+from its buffers and decoded again with every color in its place.
+
+The decoder asked for a key frame after a lost packet, started in the
+middle of a stream at the next key frame, and gave 75 pictures and 2309
+refusals for 2400 packets that were damaged, without a fault. On an
+Intel Mac of GitHub an earlier probe found no hardware encoder, and the
+encoder of the processor there refused Constrained Baseline and the low
+latency rate control and gave its packets late: `videotoolbox` was not
+run there, and what it does on an Intel Mac is not known.
+
+**Media Foundation** (not written): the H.264 encoder transforms take
 `CODECAPI_AVLowLatencyMode`, `CODECAPI_AVEncCommonMeanBitRate` while they
 run and `CODECAPI_AVEncVideoForceKeyFrame`. Hardware transforms are
-asynchronous. COM through `syscall`.
+asynchronous. COM through `syscall`. A probe on the Windows machines of
+GitHub found the software encoder and decoder of Microsoft and no
+hardware transform, since those machines have no GPU: an encoder
+written against them would be the software one, which is no better than
+OpenH264 for a call, and the hardware ones, which are the reason to
+write it, could not be run at all. So Windows encodes with OpenH264 for
+now, and this waits for somebody with a real PC to run it on.
 
 **OpenH264** is Cisco's encoder and decoder for calls, BSD licensed: no
 B-frames, bitrate and frame rate by option while it runs, a key frame on
@@ -481,8 +535,13 @@ OpenH264 decodes Constrained Baseline, Main and High without interlace,
 which is what calls send, in 2.8 ms for a 1080p frame (run). It is the
 decoder where the GPU has none, and for what the GPU decoder refuses.
 
-VideoToolbox (`VTDecompressionSession`) and Media Foundation take whole
-access units and need no parsing (not written).
+`videotoolbox` decodes with a `VTDecompressionSession`, one for each
+set of parameter sets, and gives NV12 frames that are IOSurfaces. It
+reads the headers itself first (`internal/avc`), to refuse what a call
+does not send (B slices, pictures over a size) as unsupported, which
+`auto` then gives to OpenH264, and to ask for a key frame after a gap
+where VideoToolbox would show a damaged picture. Media Foundation takes
+whole access units the same way (not written).
 
 ### On the GPU, with VA-API (run)
 
@@ -611,8 +670,10 @@ pictures are in their place, in order, 30 a second, and as close to what
 was drawn as the copied ones (the comparison is of a picture scaled down
 by the window, so it tells that the colours and the order of the
 channels are right, and not more). On macOS the
-same role is an IOSurface and on Windows a Direct3D texture; `Frame` will
-grow a field for each when those backends are written.
+same role is an IOSurface: `Frame.CVPixelBuffer`, which `sckit` and the
+decoder of `videotoolbox` fill and its encoder takes; the window does
+not draw from it yet, and copies. On Windows it would be a Direct3D
+texture, for which `Frame` has no field while nothing there takes one.
 
 ## What is and is not tested
 
@@ -647,8 +708,15 @@ Run on the machine above, and on nothing else:
   the decoded DMA-BUF drawn.
 - The measurements in this document.
 
-Not run: anything on macOS or Windows, where the packages are only
-checked to build (`go vet` with GOOS set); AMD and NVIDIA GPUs; GNOME
+Run on the machines of GitHub, by the tests at every push, and on no
+real Mac or PC:
+
+- `sckit`, `videotoolbox` and `openh264` on macOS, and `wgc` and
+  `openh264` on Windows, as the sections above say, with windows that
+  the tests show and pictures that they draw.
+
+Not run: the widget and the viewer on macOS and Windows, which only
+build; a real Mac or PC ([real-machines.md](real-machines.md)); AMD and NVIDIA GPUs; GNOME
 and KDE; OpenH264 before 2.1 (the tests of `openh264` were run with
 Cisco's builds of 2.1.1, 2.2.0, 2.3.1, 2.4.1, 2.5.0, 2.5.1 and 2.6.0, and
 with 2.7.0 of nixpkgs; 2.4 decodes High profile one frame late, since
@@ -656,6 +724,6 @@ asking it for each picture at once, as the others are asked, makes it
 fail at the fourth); the dialog of the portal with a person choosing
 (the real portal of Hyprland was run with a script for its dialog, see
 Capture). Not
-written: B frames and interlace in the GPU
-decoder, the macOS and Windows backends. What this document says about those is a plan or a reading of
-documentation, and the sections say which.
+written: B frames and interlace in the GPU decoders, an encoder of the
+GPU on Windows. What this document says about those is a plan or a
+reading of documentation, and the sections say which.
