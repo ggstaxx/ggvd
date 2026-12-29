@@ -1,0 +1,132 @@
+//go:build linux
+
+package wlcapture_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/ggstaxx/ggvd"
+	"github.com/ggstaxx/ggvd/ggvdtest"
+	"github.com/ggstaxx/ggvd/internal/wltest"
+	"github.com/ggstaxx/ggvd/openh264"
+	"github.com/ggstaxx/ggvd/vaapi"
+	"github.com/ggstaxx/ggvd/wlcapture"
+)
+
+// A screen that plays is captured, encoded and decoded: the whole of
+// what a call sends and shows. Each decoded picture is one the screen
+// drew, they come in order, and they are close to what was drawn.
+func TestCaptureEncodeDecode(t *testing.T) {
+	encoders := []struct {
+		name string
+		// floor is the least the pictures are like what was drawn, in
+		// dB. OpenH264 pays for the costly frames of the start, in
+		// which the compositor fades the screen in over a wallpaper,
+		// with a hundred soft ones.
+		floor float64
+		make  func(ggvd.EncoderConfig) (ggvd.Encoder, error)
+	}{
+		{"vaapi", 32, func(cfg ggvd.EncoderConfig) (ggvd.Encoder, error) {
+			return vaapi.NewEncoder(cfg, vaapi.EncoderOptions{Profile: vaapi.High})
+		}},
+		{"openh264", 18, func(cfg ggvd.EncoderConfig) (ggvd.Encoder, error) {
+			return openh264.NewEncoder(cfg, openh264.EncoderOptions{})
+		}},
+	}
+	for _, c := range encoders {
+		t.Run(c.name, func(t *testing.T) {
+			output := testOutput(t)
+			screen, err := wltest.Show(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer screen.Close()
+			src, err := wlcapture.Open(wlcapture.Options{Output: output})
+			if errors.Is(err, ggvd.ErrUnavailable) {
+				t.Skip(err)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer src.Close()
+			enc, err := c.make(ggvd.EncoderConfig{Width: screen.Width, Height: screen.Height, FrameRate: 30, Bitrate: 6_000_000})
+			if errors.Is(err, ggvd.ErrUnavailable) {
+				t.Skip(err)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer enc.Close()
+			dec, err := openh264.NewDecoder(openh264.DecoderOptions{})
+			if errors.Is(err, ggvd.ErrUnavailable) {
+				t.Skip(err)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer dec.Close()
+
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			screen.Animate(30)
+			// The compositor brings a new surface in over most of a
+			// second: what is captured meanwhile is not the picture.
+			settle := time.Now().Add(1500 * time.Millisecond)
+			want := ggvd.NewFrame(ggvd.FormatBGRX, screen.Width, screen.Height)
+			back := ggvd.NewFrame(ggvd.FormatBGRX, screen.Width, screen.Height)
+			last, checked, distinct := -1, 0, 0
+			worst, sum := 100.0, 0.0
+			var took time.Duration
+			for checked < 60 {
+				f, err := src.ReadFrame(ctx)
+				if err != nil {
+					t.Fatalf("after %d frames: %v", checked, err)
+				}
+				start := time.Now()
+				pkt, err := enc.Encode(f)
+				f.Release()
+				if err != nil {
+					t.Fatal(err)
+				}
+				out, err := dec.Decode(pkt)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if out == nil {
+					t.Fatal("a packet without a picture")
+				}
+				took += time.Since(start)
+				err = ggvd.Convert(back, out)
+				out.Release()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if time.Now().Before(settle) {
+					continue
+				}
+				n := ggvdtest.Number(back)
+				if n < last || n > last+30 && last >= 0 {
+					t.Fatalf("picture %d after picture %d", n, last)
+				}
+				if n != last {
+					distinct++
+				}
+				last = n
+				ggvdtest.Draw(want, n)
+				psnr := ggvdtest.PSNR(want, back)
+				worst, sum = min(worst, psnr), sum+psnr
+				checked++
+			}
+			t.Logf("%dx%d: %d pictures, %d of them new, %.1f dB from what was drawn and the worst %.1f dB; %v to encode and decode one", screen.Width, screen.Height, checked, distinct, sum/float64(checked), worst, (took / time.Duration(checked)).Round(100*time.Microsecond))
+			if mean := sum / float64(checked); mean < c.floor || worst < c.floor-4 {
+				t.Errorf("the pictures are %.1f dB from what was drawn, and the worst %.1f dB", mean, worst)
+			}
+			if distinct < 20 {
+				t.Errorf("%d new pictures in %d frames", distinct, checked)
+			}
+		})
+	}
+}
