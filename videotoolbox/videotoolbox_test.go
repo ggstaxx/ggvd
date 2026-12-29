@@ -206,9 +206,11 @@ func grain(f *ggvd.Frame, r *rand.Rand) {
 // TestSetBitrate codes the test picture with grain at a bitrate and then
 // at lower ones, and holds that what comes out follows.
 func TestSetBitrate(t *testing.T) {
+	if raceDetector {
+		t.Skip("the pictures take minutes to draw with the race detector")
+	}
 	const seconds = 4
-	const width, height = 640, 360
-	targets := []int{2_000_000, 750_000, 300_000}
+	targets := []int{4_000_000, 1_500_000, 600_000}
 	for _, v := range []struct {
 		name string
 		o    videotoolbox.EncoderOptions
