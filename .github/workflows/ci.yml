@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    paths-ignore: ['**.md']
+  pull_request:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Without the system libraries the backends say that they are
+  # unavailable and their tests are skipped: what runs here is the rest.
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -race -shuffle=on ./...
+      - name: Test without cgo
+        shell: bash
+        run: CGO_ENABLED=0 go test ./...
+
+  # OpenH264 as Ubuntu packages it, and the portal against a stand-in on
+  # a bus of its own. There is no GPU and no compositor here, so VA-API
+  # and the capture of a screen are not run.
+  linux-libraries:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libopenh264-7 libpipewire-0.3-0t64 dbus
+      - run: CGO_ENABLED=0 go test -v -timeout 5m ./openh264 ./auto ./portal
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: test -z "$(gofmt -l .)"
+      - run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+
+  # The layouts of the libraries are those of systems with 64-bit
+  # pointers, so only those are built.
+  cross:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: |
+          for p in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            echo "==> $p"
+            CGO_ENABLED=0 GOOS=${p%/*} GOARCH=${p#*/} go vet ./...
+          done
