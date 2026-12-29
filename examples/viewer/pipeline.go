@@ -79,16 +79,16 @@ func (p *pipeline) forceKey() { p.wantKey.Store(true) }
 
 // open opens the source.
 func (p *pipeline) open(ctx context.Context) (ggvd.Source, error) {
+	// The VA-API encoder takes frames in GPU memory as they are, and so
+	// does the window when it shows them as they are.
+	gpu := p.encoder != "openh264"
 	switch p.source {
 	case pattern:
 		return ggvdtest.NewSource(p.width, p.height, p.frameRate), nil
 	case picker:
 		// The dialog of the desktop, and what the user picks in it.
-		return portal.Open(ctx, portal.Options{Cursor: true})
+		return portal.Open(ctx, portal.Options{Cursor: true, DMABuf: gpu})
 	}
-	// The VA-API encoder takes frames in GPU memory as they are, and so
-	// does the window when it shows them as they are.
-	gpu := p.encoder != "openh264"
 	return wlcapture.Open(wlcapture.Options{Output: p.source, Cursor: true, DMABuf: gpu})
 }
 
