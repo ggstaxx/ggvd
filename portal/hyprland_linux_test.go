@@ -437,6 +437,10 @@ func portalOfHyprland(t *testing.T, p *realPortal, gpu bool) {
 	if n, _, err := read(again, 10*time.Second); err != nil || n < lastN {
 		t.Errorf("the restored stream gave picture %d after %d: %v", n, lastN, err)
 	}
+	// Last, as the output is not the size of the pictures after it.
+	if gpu {
+		resizeWhileKept(t, ctx, again, p.output)
+	}
 	again.Close()
 
 	// A picker that names nothing is a dialog that was closed.
@@ -508,5 +512,78 @@ func encodeFromGPU(t *testing.T, ctx context.Context, src *Source, w, h int) {
 	t.Logf("encoded from GPU memory: %.1f dB from what was drawn, the worst %.1f dB", sum/frames, worst)
 	if sum/frames < 32 || worst < 28 {
 		t.Errorf("the pictures coded from GPU memory are %.1f dB from what was drawn, and the worst %.1f dB", sum/frames, worst)
+	}
+}
+
+// resizeWhileKept changes the size of the output while a frame of the
+// old size is kept. The desktop then takes its buffers back and makes
+// new ones: the frame that is kept must stay readable, giving it back
+// must not hand the stream a buffer that it no longer has, and frames of
+// the new size must come.
+func resizeWhileKept(t *testing.T, ctx context.Context, src *Source, output string) {
+	read := func() *ggvd.Frame {
+		c, stop := context.WithTimeout(ctx, 10*time.Second)
+		defer stop()
+		f, err := src.ReadFrame(c)
+		if err != nil {
+			t.Fatalf("a frame around the change of size: %v", err)
+		}
+		return f
+	}
+	kept := read()
+	if kept.DMABuf == nil {
+		t.Fatal("the frame to keep is not in GPU memory")
+	}
+	before := ggvd.NewFrame(ggvd.FormatBGRX, kept.Width, kept.Height)
+	if err := ggvd.Convert(before, kept); err != nil {
+		t.Fatal(err)
+	}
+	const w, h = 1280, 720
+	// A rule for this output alone, in the running desktop: as Lua for
+	// a Hyprland that is configured in it, as a keyword for an older.
+	changed := false
+	for _, args := range [][]string{
+		{"eval", fmt.Sprintf("hl.monitor({ output = %q, mode = \"%dx%d@60\", position = \"auto\", scale = 1 })", output, w, h)},
+		{"keyword", "monitor", fmt.Sprintf("%s,%dx%d@60,auto,1", output, w, h)},
+	} {
+		out, err := exec.Command("hyprctl", args...).CombinedOutput()
+		if changed = err == nil && strings.TrimSpace(string(out)) == "ok"; changed {
+			break
+		}
+	}
+	if !changed {
+		kept.Release()
+		t.Log("this Hyprland does not change the size of an output on request: not run")
+		return
+	}
+	old := 0
+	var f *ggvd.Frame
+	for until := time.Now().Add(15 * time.Second); ; old++ {
+		if f = read(); f.Width == w && f.Height == h {
+			break
+		}
+		f.Release()
+		if time.Now().After(until) {
+			t.Fatalf("no frame of %dx%d after the output took that size", w, h)
+		}
+	}
+	if f.DMABuf == nil {
+		t.Error("the frames of the new size are not in GPU memory")
+	}
+	// The frame of the old size is read again, and given back after its
+	// buffer is gone.
+	after := ggvd.NewFrame(ggvd.FormatBGRX, kept.Width, kept.Height)
+	if err := ggvd.Convert(after, kept); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d more frames of the old size, then %dx%d; the kept frame is %.1f dB from what it was", old, f.Width, f.Height, ggvdtest.PSNR(before, after))
+	kept.Release()
+	f.Release()
+	for range 10 {
+		f := read()
+		if f.Width != w || f.Height != h {
+			t.Fatalf("a frame of %dx%d after the change to %dx%d", f.Width, f.Height, w, h)
+		}
+		f.Release()
 	}
 }
