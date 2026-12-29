@@ -36,10 +36,10 @@ jobs:
           clang -fobjc-arc -framework Cocoa sckit/testdata/window.m -o "$RUNNER_TEMP/ggvd-window"
           echo "GGVD_TEST_MAC_WINDOW=$RUNNER_TEMP/ggvd-window" >> "$GITHUB_ENV"
       - name: Capture the screen of the Mac
-        if: ${{ !cancelled() if: runner.os == 'macOS'if: runner.os == 'macOS' runner.os == 'macOS' }}
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: CGO_ENABLED=0 go test -v -count=1 ./sckit
       - name: Encode and decode on the Mac
-        if: ${{ !cancelled() if: runner.os == 'macOS'if: runner.os == 'macOS' runner.os == 'macOS' }}
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: CGO_ENABLED=0 go test -v -count=1 ./videotoolbox ./auto
       - run: go test -race -shuffle=on ./...
       - name: Test without cgo
