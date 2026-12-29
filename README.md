@@ -150,6 +150,11 @@ Tests of a backend skip when the machine lacks what it needs:
   `GGVD_TEST_HYPRLAND=1` has them make a headless output in the Hyprland
   they run in, and take it away after; `GGVD_TEST_OUTPUT` names an output
   that is there. They never capture an output they were not given.
+- On macOS the capture tests need the window that they capture, a
+  program built from `sckit/testdata/window.m` and named by
+  `GGVD_TEST_MAC_WINDOW`, and a terminal that is allowed to record the
+  screen; on Windows they show their window themselves.
+  [docs/real-machines.md](docs/real-machines.md) has the commands.
 
 ## License
 
