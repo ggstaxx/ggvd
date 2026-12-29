@@ -34,6 +34,8 @@ type stats struct {
 	encode        time.Duration
 	decode        time.Duration
 	keys          int
+	// direct says that the window draws the frames from GPU memory.
+	direct bool
 }
 
 func (s stats) line() string {
@@ -41,7 +43,11 @@ func (s stats) line() string {
 		return "No frames yet"
 	}
 	if s.encoder == "" {
-		return fmt.Sprintf("%dx%d, %.0f frames a second, not encoded", s.width, s.height, s.frames)
+		how := "copied to the window"
+		if s.direct {
+			how = "drawn from GPU memory"
+		}
+		return fmt.Sprintf("%dx%d, %.0f frames a second, not encoded, %s", s.width, s.height, s.frames, how)
 	}
 	return fmt.Sprintf("%dx%d, %.0f frames a second, %s: %.0f kbit/s, %.1f ms to encode and %.1f ms to decode a frame, %d key frames",
 		s.width, s.height, s.frames, s.encoder, s.bits/1000, s.encode.Seconds()*1000, s.decode.Seconds()*1000, s.keys)
@@ -75,8 +81,9 @@ func (p *pipeline) open(ctx context.Context) (ggvd.Source, error) {
 		// The dialog of the desktop, and what the user picks in it.
 		return portal.Open(ctx, portal.Options{Cursor: true})
 	}
-	// The VA-API encoder takes frames in GPU memory as they are.
-	gpu := p.encoder == "vaapi" || p.encoder == "auto"
+	// The VA-API encoder takes frames in GPU memory as they are, and so
+	// does the window when it shows them as they are.
+	gpu := p.encoder != "openh264"
 	return wlcapture.Open(wlcapture.Options{Output: p.source, Cursor: true, DMABuf: gpu})
 }
 
@@ -207,14 +214,16 @@ func (p *pipeline) run(ctx context.Context, report func(stats), fail func(string
 			shown = out
 		}
 		if shown != nil {
-			if err := p.video.Show(shown); err != nil {
+			// A captured frame that is shown as it is, and is in GPU
+			// memory, is drawn from there.
+			if err := p.video.Take(shown); err != nil {
 				fail(err.Error())
 			}
-			shown.Release()
 		}
 		frames++
 		if d := time.Since(since); d >= 500*time.Millisecond {
 			st.encoder, st.width, st.height = name, width, height
+			st.direct = p.video.Direct()
 			if enc == nil {
 				st.encoder = ""
 			}
