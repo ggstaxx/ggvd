@@ -1,6 +1,6 @@
 module github.com/ggstaxx/ggvd
 
-go 1.27.4
+go 1.27.0
 
 require (
 	github.com/ebitengine/purego v0.11.3
