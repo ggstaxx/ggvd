@@ -8,12 +8,18 @@ ggvd is made for calls and screen sharing: a packet for each frame at
 once, no B-frames, a bitrate that changes while the stream runs, and a key
 frame on request. The network is the application's.
 
-ggvd is new, and its API will change.
+ggvd is new, and its API will change. Linux is what works; see
+[what runs where](#what-runs-where).
 
 ```go
-enc, err := openh264.NewEncoder(ggvd.EncoderConfig{
-	Width: 1920, Height: 1080, FrameRate: 30, Bitrate: 4_000_000,
-}, openh264.EncoderOptions{})
+source, err := wlcapture.Open(wlcapture.Options{Output: "DP-1"})
+
+cfg := ggvd.EncoderConfig{Width: 1920, Height: 1080, FrameRate: 30, Bitrate: 4_000_000}
+var enc ggvd.Encoder
+enc, err = vaapi.NewEncoder(cfg, vaapi.EncoderOptions{}) // the GPU
+if errors.Is(err, ggvd.ErrUnavailable) {
+	enc, err = openh264.NewEncoder(cfg, openh264.EncoderOptions{}) // the processor
+}
 
 for {
 	frame, err := source.ReadFrame(ctx)
@@ -26,10 +32,32 @@ enc.SetBitrate(1_500_000) // the network got worse
 enc.ForceKeyFrame()       // the far end lost a packet
 ```
 
+And on the other side, in a ggui window:
+
+```go
+video := videoview.New()
+go func() {
+	for packet := range received {
+		frame, err := dec.Decode(packet)
+		if errors.Is(err, ggvd.ErrKeyFrameNeeded) {
+			askForKeyFrame()
+			continue
+		}
+		video.Show(frame)
+		frame.Release()
+	}
+}()
+return video.View(videoview.Options{Alt: "Screen of Ada"})
+```
+
 | Package | |
 |---|---|
-| `ggvd` | frames, and the Source, Encoder and Decoder interfaces |
+| `ggvd` | frames, pixel format conversion, and the Source, Encoder and Decoder interfaces |
+| `wlcapture` | captures an output or a window of a Wayland compositor (ext-image-copy-capture) |
+| `vaapi` | H.264 encoder on the GPU, with VA-API |
 | `openh264` | H.264 encoder and decoder on the processor, with libopenh264 |
+| `h264` | walks the NAL units of a packet, for an RTP payloader |
+| `videoview` | a ggui widget that shows frames |
 | `ggvdtest` | test pictures, a source of them, PSNR |
 
 System libraries are loaded at run time through
@@ -40,15 +68,54 @@ and a package whose library is missing says so with an error that wraps
 The design, the survey of the ways to capture and encode on each system,
 and the measurements are in [docs/design.md](docs/design.md).
 
-## Tests
+## What runs where
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Capture | `wlcapture`: Hyprland, Sway and other wlroots compositors, niri, COSMIC. Not GNOME or KDE, which need the portal: not written | not written | not written |
+| Encode on the GPU | `vaapi`: Intel, run; AMD, not run | not written | not written |
+| Encode and decode on the processor | `openh264`, run | `openh264`, never run | `openh264`, never run |
+| Show | `videoview`, run | `videoview`, never run | `videoview`, never run |
+
+"Never run" is code that builds for the system and was not run on it.
+
+At 1920x1080 and 30 frames a second on a laptop of 2020 (Intel Core
+i5-1135G7), `vaapi` takes 6 ms a frame and a third of one core, most of
+it converting the pixels, and `openh264` takes 13 ms and more than a
+whole core. OpenH264 is the fallback, and a good one up to 1280x720.
+
+`vaapi` needs libva and the driver of the GPU: `intel-media-driver` for
+Intel, Mesa for AMD. `vainfo` lists `VAEntrypointEncSlice` for H.264 when
+it will work.
+
+## The viewer
+
+```sh
+go run ./examples/viewer
+go run ./examples/viewer -encoder openh264 -size 1920x1080
+```
+
+It encodes a test picture, or an output chosen in its window, decodes it
+again, and shows the result with what it cost.
+
+## Development
+
+`nix develop` gives Go, the tools, ffmpeg, and the libraries on the
+library path. `nix develop .#intel` also names Intel's VA-API driver, for
+a system that has none installed. `nix flake check` builds and tests.
 
 ```sh
 go test ./...
 ```
 
-Tests of a backend skip when the machine lacks what it needs.
-`GGVD_OPENH264_LIBRARY` names the OpenH264 library when it is not where
-the system looks for libraries.
+Tests of a backend skip when the machine lacks what it needs:
+
+- `GGVD_OPENH264_LIBRARY` names the OpenH264 library when it is not where
+  the system looks for libraries.
+- The capture tests need an output they may draw on.
+  `GGVD_TEST_HYPRLAND=1` has them make a headless output in the Hyprland
+  they run in, and take it away after; `GGVD_TEST_OUTPUT` names an output
+  that is there. They never capture an output they were not given.
 
 ## License
 
