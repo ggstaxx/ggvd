@@ -13,6 +13,7 @@ import (
 	"github.com/ggstaxx/ggvd/openh264"
 	"github.com/ggstaxx/ggvd/portal"
 	"github.com/ggstaxx/ggvd/vaapi"
+	"github.com/ggstaxx/ggvd/videotoolbox"
 	"github.com/ggstaxx/ggvd/videoview"
 	"github.com/ggstaxx/ggvd/wlcapture"
 )
@@ -24,6 +25,9 @@ type settings struct {
 	width, height int
 	frameRate     int
 	bitrate       int
+	// system opens the screens and windows of macOS and Windows, by
+	// their names among the sources.
+	system map[string]func() (ggvd.Source, error)
 }
 
 // stats are what the last half second cost.
@@ -89,6 +93,9 @@ func (p *pipeline) open(ctx context.Context) (ggvd.Source, error) {
 		// The dialog of the desktop, and what the user picks in it.
 		return portal.Open(ctx, portal.Options{Cursor: true, DMABuf: gpu})
 	}
+	if open := p.system[p.source]; open != nil {
+		return open()
+	}
 	return wlcapture.Open(wlcapture.Options{Output: p.source, Cursor: true, DMABuf: gpu})
 }
 
@@ -105,6 +112,13 @@ func (p *pipeline) codec(width, height int) (enc ggvd.Encoder, dec ggvd.Decoder,
 		e, err := vaapi.NewEncoder(cfg, vaapi.EncoderOptions{Profile: vaapi.High})
 		if err == nil {
 			enc, name = e, "VA-API"
+		}
+		errs = append(errs, err)
+	}
+	if enc == nil && (p.encoder == "videotoolbox" || p.encoder == "auto") {
+		e, err := videotoolbox.NewEncoder(cfg, videotoolbox.EncoderOptions{})
+		if err == nil {
+			enc, name = e, "VideoToolbox"
 		}
 		errs = append(errs, err)
 	}

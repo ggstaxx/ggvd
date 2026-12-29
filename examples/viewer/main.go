@@ -8,7 +8,8 @@
 //	go run ./examples/viewer -pick
 //
 // The source is a test picture unless -output or the list in the window
-// names an output of the Wayland compositor to capture, or -pick or the
+// names an output of the Wayland compositor or a screen or a window of
+// macOS or Windows to capture, or -pick or the
 // list asks the desktop for its dialog, in which the user picks a screen
 // or a window. It shows what an
 // application adds to the packages: a goroutine that moves frames, and a
@@ -39,8 +40,8 @@ const (
 
 func main() {
 	var s settings
-	output := flag.String("output", "", "an output of the compositor to capture, in place of the test picture")
-	flag.StringVar(&s.encoder, "encoder", "auto", "vaapi, openh264, auto for the first that there is, or none to show the frames as they are")
+	output := flag.String("output", "", "an output of the compositor, or a screen or window as the list in the window names it, to capture in place of the test picture")
+	flag.StringVar(&s.encoder, "encoder", "auto", "vaapi, videotoolbox, openh264, auto for the first that there is, or none to show the frames as they are")
 	pick := flag.Bool("pick", false, "capture what is picked in the dialog of the desktop, in place of the test picture")
 	size := flag.String("size", "1280x720", "the size of the test picture")
 	flag.IntVar(&s.frameRate, "fps", 30, "the frames a second of the test picture, and what the encoder is told")
@@ -58,6 +59,9 @@ func main() {
 			sources = append(sources, o.Name)
 		}
 	}
+	names, open := system()
+	sources = append(sources, names...)
+	s.system = open
 	source := pattern
 	if *output != "" {
 		source = *output
