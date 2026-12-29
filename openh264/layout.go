@@ -74,6 +74,8 @@ const (
 	// SBufferInfo.
 	bufferInfoSize = 256
 	biStatus       = 0
+	biTimeIn       = 8
+	biTimeOut      = 16
 	biWidth        = 24
 	biHeight       = 28
 	biFormat       = 32

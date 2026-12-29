@@ -34,6 +34,10 @@ type lib struct {
 	layerSize uintptr
 	// flush says that a decoder has FlushFrame, which came with 2.1.
 	flush bool
+	// late says that FlushFrame is not to be called after each frame:
+	// versions 2.4 run out of pictures at the fourth. Their pictures of
+	// High profile come one frame late instead.
+	late bool
 
 	createEncoder, destroyEncoder uintptr
 	createDecoder, destroyDecoder uintptr
@@ -102,6 +106,7 @@ func load(path string) (*lib, error) {
 		l.layerSize = layerSize18
 	}
 	l.flush = l.major > 2 || l.major == 2 && l.minor >= 1
+	l.late = l.major == 2 && l.minor == 4
 	loaded = l
 	return l, nil
 }

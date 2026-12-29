@@ -3,6 +3,7 @@ package openh264
 import (
 	"fmt"
 	"runtime"
+	"time"
 	"unsafe"
 
 	"github.com/ggstaxx/ggvd"
@@ -17,6 +18,11 @@ type DecoderOptions struct {
 
 // Decoder is an OpenH264 decoder. It implements ggvd.Decoder. The frames
 // it lends are I420, in CPU memory.
+//
+// A packet gives its own picture, but for a stream of Main or High
+// profile with versions 2.4 of the library: those give the picture of
+// the packet before, so the first packet gives none. The time of a frame
+// is that of the packet its picture came in.
 type Decoder struct {
 	lib    *lib
 	obj    unsafe.Pointer
@@ -67,13 +73,16 @@ func (d *Decoder) Decode(packet ggvd.Packet) (*ggvd.Frame, error) {
 	}
 	var planes [3]unsafe.Pointer
 	clear(d.info)
+	// The library carries the time from the packet to its picture,
+	// which is not always the picture of this packet.
+	*(*int64)(unsafe.Pointer(&d.info[biTimeIn])) = int64(packet.PTS)
 	r := method(d.obj, decDecodeFrameNoDelay,
 		uintptr(unsafe.Pointer(&packet.Data[0])), uintptr(len(packet.Data)),
 		uintptr(unsafe.Pointer(&planes)), uintptr(unsafe.Pointer(&d.info[0])))
 	if state := int32(r); state != 0 {
 		return nil, fmt.Errorf("openh264: %w (decoding state %#x)", ggvd.ErrKeyFrameNeeded, state)
 	}
-	if get32(d.info, biStatus) != 1 && d.lib.flush {
+	if get32(d.info, biStatus) != 1 && d.lib.flush && !d.lib.late {
 		// The library holds a picture back when the stream is of a
 		// profile that may have pictures out of order. A call has none,
 		// so the picture is asked for now.
@@ -89,7 +98,7 @@ func (d *Decoder) Decode(packet ggvd.Packet) (*ggvd.Frame, error) {
 		return nil, fmt.Errorf("openh264: a picture of %dx%d in format %d", w, h, format)
 	}
 	f := d.pool.Get(ggvd.FormatI420, w, h)
-	f.PTS = packet.PTS
+	f.PTS = time.Duration(*(*int64)(unsafe.Pointer(&d.info[biTimeOut])))
 	ch := (h + 1) / 2
 	copyRows(f.Planes[0], planes[0], ys, w, h)
 	copyRows(f.Planes[1], planes[1], cs, (w+1)/2, ch)
