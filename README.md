@@ -80,9 +80,8 @@ and the measurements are in [docs/design.md](docs/design.md).
 "Never run" is code that builds for the system and was not run on it.
 
 At 1920x1080 and 30 frames a second on a laptop of 2020 (Intel Core
-i5-1135G7), `vaapi` takes 6 ms a frame and a third of one core, most of
-it converting the pixels, and `openh264` takes 13 ms and more than a
-whole core. OpenH264 is the fallback, and a good one up to 1280x720.
+i5-1135G7), `vaapi` takes 5 ms a frame and 4% of one core, and
+`openh264` takes 13 ms and more than a whole core. OpenH264 is the fallback, and a good one up to 1280x720.
 
 `portal` needs xdg-desktop-portal and libpipewire-0.3, which a desktop
 with PipeWire has. `vaapi` needs libva and the driver of the GPU: `intel-media-driver` for

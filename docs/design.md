@@ -175,24 +175,33 @@ Package `vaapi` is that encoder. What it does, and why:
   key frame is an IDR picture with the parameter sets before it.
 - A new bitrate goes to the driver with the next frame, as sequence,
   rate control and buffer parameters.
-- The frame is copied into the input surface as NV12. Taking the
-  compositor's DMA-BUF through the video processor instead, without a
-  copy, is not written.
+- A frame of red, green and blue is copied to a surface as it is, and
+  the video processor of the GPU (`VAEntrypointVideoProc`) converts it
+  into the NV12 surface that is encoded: BT.709 in video range, as the
+  stream says. A device without a video processor, a frame that is
+  already YUV, and `ConvertOnCPU` take the conversion of the root
+  package instead. Taking the compositor's DMA-BUF as that surface,
+  without the copy, is not written: it is the same path from there on.
 
-Run, 1920x1080, High profile, the pictures of ggvdtest unless noted:
+Run, 1920x1080, High profile, frames of BGRX with the pictures of
+ggvdtest unless noted:
 
 | Setting | A frame takes (median / 95%) | CPU a frame | Bits | PSNR |
 |---|---|---|---|---|
-| 30 fps, 4 Mbit/s | 5.9 / 7.1 ms | 11.7 ms | 3908 kbit/s | 47.2 dB |
-| the same, Constrained Baseline | 5.9 / 7.3 ms | 11.7 ms | 3909 kbit/s | 44.5 dB |
-| 30 fps, 1.6 Mbit/s | 5.9 / 6.3 ms | 11.7 ms | 1563 kbit/s | 32.1 dB |
-| 60 fps, 6 Mbit/s | 5.9 / 7.1 ms | 11.8 ms | 5856 kbit/s | |
+| 30 fps, 4 Mbit/s | 5.0 / 5.8 ms | 1.3 ms | 3915 kbit/s | 46.0 dB |
+| the same, converted on the processor | 5.9 / 7.2 ms | 11.7 ms | 3908 kbit/s | 47.2 dB |
+| the same, Constrained Baseline | 5.0 / 5.8 ms | 1.3 ms | 3910 kbit/s | 43.8 dB |
+| 30 fps, 1.6 Mbit/s | 5.1 / 5.8 ms | 1.3 ms | 1562 kbit/s | 32.0 dB |
+| 60 fps, 6 Mbit/s | 5.0 / 5.7 ms | 1.2 ms | 5858 kbit/s | |
 | ffmpeg's testsrc2, I420 in, 4 Mbit/s | 4.7 / 5.0 ms | 1.9 ms | 4287 kbit/s | 41.0 dB |
-| 1280x720, 2.5 Mbit/s | 3.5 / 4.0 ms | 5.9 ms | 2445 kbit/s | |
+| 1280x720, 2.5 Mbit/s | 2.8 / 3.3 ms | 0.8 ms | 2445 kbit/s | |
 
-Most of the processor time is the conversion from BGRX to NV12 into the
-surface, which runs on several threads: fed I420 it is 1.9 ms. The
-bitrate is held closely: 1,999,998 bits a second for 2,000,000 asked
+So an encoder at 1080p and 30 frames a second takes 4% of one core,
+where converting on the processor took 35%. The picture the GPU
+converts is 1.2 dB further from the reference, which is the conversion
+of the root package: the two round differently. A wrong matrix or range
+would cost far more, and a test holds the decoded picture to the frame
+that went in. The bitrate is held closely: 1,999,998 bits a second for 2,000,000 asked
 over three seconds, and 500,034 after `SetBitrate(500000)`. On testsrc2
 ffmpeg's own `h264_vaapi` gives 41.0 dB at 4289 kbit/s, the same, and
 x264 veryfast 40.8 dB at 4096. ffmpeg and OpenH264 decode the streams;
