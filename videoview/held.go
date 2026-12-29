@@ -75,6 +75,13 @@ func (v *Video) Direct() bool {
 	return v.direct
 }
 
+// DrawsDMABuf reports whether windows draw frames in GPU memory as they
+// are, which says whether to ask a decoder or a capture for such frames.
+// It is false before the application has a window that has drawn, and
+// with ggfx it is true with its Vulkan driver alone. It may be called
+// from any goroutine.
+func DrawsDMABuf() bool { return host.QueryVulkanDRMInfo().Available }
+
 // drawable reports whether a frame may be one that a GPU draws from its
 // own memory.
 func drawable(frame *ggvd.Frame) bool {
