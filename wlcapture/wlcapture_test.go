@@ -76,6 +76,13 @@ func testOutput(t *testing.T) string {
 }
 
 func TestCaptureOutput(t *testing.T) {
+	t.Run("shared memory", func(t *testing.T) { captureOutput(t, false) })
+	t.Run("GPU memory", func(t *testing.T) { captureOutput(t, true) })
+}
+
+// captureOutput captures pictures drawn on the output, into shared
+// memory or into buffers of the GPU, and holds them to what was drawn.
+func captureOutput(t *testing.T, gpu bool) {
 	output := testOutput(t)
 	screen, err := wltest.Show(output)
 	if err != nil {
@@ -83,7 +90,7 @@ func TestCaptureOutput(t *testing.T) {
 	}
 	defer screen.Close()
 
-	src, err := wlcapture.Open(wlcapture.Options{Output: output})
+	src, err := wlcapture.Open(wlcapture.Options{Output: output, DMABuf: gpu})
 	if errors.Is(err, ggvd.ErrUnavailable) {
 		t.Skip(err)
 	}
@@ -93,6 +100,20 @@ func TestCaptureOutput(t *testing.T) {
 	defer src.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if gpu {
+		f, err := src.ReadFrame(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := f.DMABuf
+		f.Release()
+		if d == nil {
+			t.Skip("the frames are not in GPU memory: no libgbm, or a compositor that takes no linear buffers")
+		}
+		if len(d.Planes) != 1 || d.Planes[0].FD < 0 || int(d.Planes[0].Stride) < 4*screen.Width {
+			t.Fatalf("a DMA-BUF of %+v", d)
+		}
+	}
 
 	want := ggvd.NewFrame(ggvd.FormatBGRX, screen.Width, screen.Height)
 	var last time.Duration
