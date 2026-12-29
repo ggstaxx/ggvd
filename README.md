@@ -72,12 +72,15 @@ and the measurements are in [docs/design.md](docs/design.md).
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
-| Capture | `wlcapture`, run: Hyprland, Sway and other wlroots compositors, niri, COSMIC. `portal`, run in parts and not yet with a real dialog: those, GNOME and KDE | not written | not written |
+| Capture | `wlcapture`, run on Hyprland; Sway and other wlroots compositors, niri and COSMIC have its protocol and were not run. `portal`, run in parts and not yet with a real dialog: those, GNOME and KDE | not written | not written |
 | Encode on the GPU | `vaapi`: Intel, run; AMD, not run | not written | not written |
 | Encode and decode on the processor | `openh264`, run | `openh264`, never run | `openh264`, never run |
 | Show | `videoview`, run | `videoview`, never run | `videoview`, never run |
 
 "Never run" is code that builds for the system and was not run on it.
+macOS and Windows have no capture and no encoder of the GPU yet: an
+application there has OpenH264 and the widget, and nothing to capture
+with.
 
 At 1920x1080 and 30 frames a second on a laptop of 2020 (Intel Core
 i5-1135G7), `vaapi` takes 5 ms a frame and 4% of one core, and

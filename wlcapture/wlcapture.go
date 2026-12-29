@@ -56,7 +56,8 @@ type Options struct {
 	// Output is the name of the output to capture. Empty takes the
 	// first, unless Window is set.
 	Output string
-	// Window is the ID of the window to capture, from Windows.
+	// Window is the ID of the window to capture, from Windows. Capturing
+	// a window has no test: it was run by hand, once, on Hyprland.
 	Window string
 	// Cursor has the pointer drawn into the frames.
 	Cursor bool
