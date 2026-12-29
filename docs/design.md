@@ -433,8 +433,11 @@ Run on the machine above, and on nothing else:
 
 Not run: anything on macOS or Windows, where the packages are only
 checked to build (`go vet` with GOOS set); AMD and NVIDIA GPUs; GNOME
-and KDE; OpenH264 versions other than 2.7.0, whose
-layouts were read from their headers; the real portal and its dialog,
+and KDE; OpenH264 before 2.1 (the tests of `openh264` were run with
+Cisco's builds of 2.1.1, 2.2.0, 2.3.1, 2.4.1, 2.5.0, 2.5.1 and 2.6.0, and
+with 2.7.0 of nixpkgs; 2.4 decodes High profile one frame late, since
+asking it for each picture at once, as the others are asked, makes it
+fail at the fourth); the real portal and its dialog,
 of which each part was run against a stand-in (see Capture). Not
 written: DMA-BUFs from the portal, hardware decoding,
 the macOS and Windows backends. What this document says about those is a plan or a reading of
