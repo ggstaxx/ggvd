@@ -317,20 +317,33 @@ func (s *Source) start() error {
 	}
 	defer content.Send(sel("release"))
 
-	var target objc.ID
+	wantDisplay := s.o.Display
+	if s.o.Window == 0 && wantDisplay == 0 {
+		wantDisplay = apple.CGMainDisplayID()
+	}
+	var target, first objc.ID
+	var targetInfo, firstInfo Display
 	var screens []Display
 	each(content.Send(sel("displays")), func(d objc.ID) {
 		info := display(d)
 		screens = append(screens, info)
-		if s.o.Window == 0 && target == 0 && (s.o.Display == 0 || s.o.Display == info.ID) {
-			target = d
-			s.width, s.height = info.PixelWidth, info.PixelHeight
-			s.scale = 1
-			if info.Width > 0 {
-				s.scale = float64(info.PixelWidth) / float64(info.Width)
-			}
+		if first == 0 {
+			first, firstInfo = d, info
+		}
+		if s.o.Window == 0 && target == 0 && info.ID == wantDisplay {
+			target, targetInfo = d, info
 		}
 	})
+	if s.o.Window == 0 && target == 0 && s.o.Display == 0 && first != 0 {
+		target, targetInfo = first, firstInfo
+	}
+	if s.o.Window == 0 && target != 0 {
+		s.width, s.height = targetInfo.PixelWidth, targetInfo.PixelHeight
+		s.scale = 1
+		if targetInfo.Width > 0 {
+			s.scale = float64(targetInfo.PixelWidth) / float64(targetInfo.Width)
+		}
+	}
 	filter := objc.ID(objc.GetClass("SCContentFilter")).Send(sel("alloc"))
 	if s.o.Window != 0 {
 		s.window = true
@@ -346,14 +359,25 @@ func (s *Source) start() error {
 		}
 		s.filter = filter.Send(sel("initWithDesktopIndependentWindow:"), target)
 		// The pixels in a point: the filter knows, from macOS 14, and
-		// before that the first display is taken for it.
+		// before that the display holding the window (or the first) is
+		// taken for it.
 		s.scale = 1
 		if objc.Send[bool](s.filter, sel("respondsToSelector:"), sel("pointPixelScale")) {
 			if v := objc.Send[float32](s.filter, sel("pointPixelScale")); v > 0 {
 				s.scale = float64(v)
 			}
-		} else if len(screens) > 0 && screens[0].Width > 0 {
-			s.scale = float64(screens[0].PixelWidth) / float64(screens[0].Width)
+		} else if len(screens) > 0 {
+			d := screens[0]
+			cx, cy := points.X+points.Width/2, points.Y+points.Height/2
+			for _, sc := range screens {
+				if cx >= float64(sc.X) && cx < float64(sc.X+sc.Width) && cy >= float64(sc.Y) && cy < float64(sc.Y+sc.Height) {
+					d = sc
+					break
+				}
+			}
+			if d.Width > 0 {
+				s.scale = float64(d.PixelWidth) / float64(d.Width)
+			}
 		}
 		s.width = int(math.Round(points.Width * s.scale))
 		s.height = int(math.Round(points.Height * s.scale))

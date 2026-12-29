@@ -246,13 +246,26 @@ func (o *order) add(t *testing.T, f *ggvd.Frame, color int) {
 	o.frames++
 }
 
-func TestDisplay(t *testing.T) {
-	w := startFixture(t)
+// displayOf returns the display that holds the middle of w.
+func displayOf(t *testing.T, w Window) Display {
+	t.Helper()
 	displays, err := Displays()
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := displays[0]
+	cx, cy := w.X+w.Width/2, w.Y+w.Height/2
+	for _, d := range displays {
+		if cx >= d.X && cx < d.X+d.Width && cy >= d.Y && cy < d.Y+d.Height {
+			return d
+		}
+	}
+	t.Fatalf("no display holds window %+v among %+v", w, displays)
+	return Display{}
+}
+
+func TestDisplay(t *testing.T) {
+	w := startFixture(t)
+	d := displayOf(t, w.Window)
 	scale := d.PixelWidth / d.Width
 	s, err := Open(Options{Display: d.ID})
 	if err != nil {
@@ -380,11 +393,7 @@ func itoa(n int) string {
 // for, and not when it is not.
 func TestCursor(t *testing.T) {
 	w := startFixture(t)
-	displays, err := Displays()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d := displays[0]
+	d := displayOf(t, w.Window)
 	scale := d.PixelWidth / d.Width
 	// A CGPoint is passed as its two numbers are.
 	var warp func(x, y float64) int32
