@@ -16,7 +16,6 @@ import (
 	"io"
 	"os"
 	"sort"
-	"syscall"
 	"time"
 
 	"github.com/ggstaxx/ggvd"
@@ -152,13 +151,6 @@ func main() {
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, "bench:", err)
 	os.Exit(1)
-}
-
-// cpu is the processor time the process has used, on all its threads.
-func cpu() time.Duration {
-	var ru syscall.Rusage
-	syscall.Getrusage(syscall.RUSAGE_SELF, &ru)
-	return time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
 }
 
 func at(d []time.Duration, p float64) time.Duration {
