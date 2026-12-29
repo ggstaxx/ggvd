@@ -566,7 +566,18 @@ What it does not decode it refuses, with an error that wraps
 and SI slices, and anything but 4:2:0 with 8 bits. (Slices out of
 order are taken as a loss.) Encoders for calls (OpenH264, the hardware encoders, x264 with
 `tune zerolatency`) send none of those. `auto.NewDecoder` then goes on
-with OpenH264, from the next key frame, which it asks for.
+with OpenH264, from the next key frame, which it asks for. It keeps the
+decoder of the GPU, and gives it the stream again at the first key
+frame whose sequence parameters are other than those it refused: a
+sender that shares a screen larger than `MaxWidth` and `MaxHeight` and
+then a smaller one is decoded on the processor and then on the GPU
+again. OpenH264 cannot tell a stream that it does not decode from one
+that is damaged, and asks for a key frame for both; `auto` takes two
+key frames in a row that fail for a stream that nothing here decodes,
+and refuses it as unsupported from then on, so that the far end is not
+asked for key frames without end. Run with VA-API and OpenH264: a
+stream of 640x480 and one of 320x240 by turns under a limit of 320x240,
+and a stream of fields from x264, which neither decodes.
 
 The stream comes from other people, so the parser takes it as hostile.
 Every number it reads has a bound, a read past the end is an error, no
