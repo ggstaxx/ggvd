@@ -72,7 +72,7 @@ and the measurements are in [docs/design.md](docs/design.md).
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
-| Capture | `wlcapture`, run on Hyprland; Sway and other wlroots compositors, niri and COSMIC have its protocol and were not run. `portal`, run in parts and not yet with a real dialog: those, GNOME and KDE | not written | not written |
+| Capture | `wlcapture`, run on Hyprland; Sway and other wlroots compositors, niri and COSMIC have its protocol and were not run. `portal`, run with the real portal of Hyprland, a script in place of its dialog; GNOME and KDE have the portal and were not run | not written | not written |
 | Encode and decode on the GPU | `vaapi`: Intel, run; AMD, not run | not written | not written |
 | Encode and decode on the processor | `openh264`, run | `openh264`, never run | `openh264`, never run |
 | Show | `videoview`, run | `videoview`, never run | `videoview`, never run |

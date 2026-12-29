@@ -112,7 +112,31 @@ next comes. A restore token is kept for the next time. Run, in parts:
 - The parameters are the bytes that the macros of PipeWire build,
   compared in a test.
 
-The real portal with its dialog needs a person, and was not run yet.
+And the whole against the real portal, on Hyprland (xdg-desktop-portal
+1.22.1 with xdg-desktop-portal-hyprland 1.5.0), in a test that needs no
+person, `TestPortalOfHyprland`. It runs the two programs on a session
+bus of its own that starts no services, with configuration, data and
+runtime directories of its own, so the portal of the desktop is not
+touched; and the backend is configured to run a script in place of its
+dialog, which names a headless output that the test makes, draws on and
+takes away. Nothing else can be picked. With pictures changing 30 times
+a second on that output:
+
+- the first frame is the picture that stood on the output, so the
+  stream of this backend does not begin with black or empty frames;
+- 120 frames came in 4.0 s, each one of the drawn pictures to the
+  pixel, in order, every time after the one before, 118 to 120
+  different pictures of them;
+- Close ends a read that waits;
+- an Open with the restore token gives the output again without the
+  picker running, and a new token;
+- a picker that names nothing is `ErrCancelled`.
+
+`GGVD_TEST_HYPRLAND=1 go test ./portal` runs it in the development shell
+of the flake, which says where the two programs are. The dialog itself,
+with a person choosing, is `TestRealPortal` (`GGVD_TEST_PORTAL=1`), and
+was not run by a person yet; neither were the portals of GNOME and KDE.
+
 DMA-BUF buffers and the cursor as metadata are not taken.
 
 An application that wants the user's consent and every desktop takes the
@@ -518,6 +542,8 @@ Run on the machine above, and on nothing else:
 - `wlcapture`: an output, on a headless output of Hyprland that the
   tests make and take away, with pictures they draw. The user's screens
   were not captured.
+- `portal`: its parts against stand-ins, and the real portal of
+  Hyprland on a headless output, as Capture says.
 - The whole: that output playing at 30 pictures a second, captured,
   encoded by each encoder, decoded and checked picture by picture
   (`wlcapture/pipeline_test.go`); and the same with frames in GPU
@@ -537,8 +563,9 @@ and KDE; OpenH264 before 2.1 (the tests of `openh264` were run with
 Cisco's builds of 2.1.1, 2.2.0, 2.3.1, 2.4.1, 2.5.0, 2.5.1 and 2.6.0, and
 with 2.7.0 of nixpkgs; 2.4 decodes High profile one frame late, since
 asking it for each picture at once, as the others are asked, makes it
-fail at the fourth); the real portal and its dialog,
-of which each part was run against a stand-in (see Capture). Not
+fail at the fourth); the dialog of the portal with a person choosing
+(the real portal of Hyprland was run with a script for its dialog, see
+Capture). Not
 written: DMA-BUFs from the portal, B frames and interlace in the GPU
 decoder, the macOS and Windows backends. What this document says about those is a plan or a reading of
 documentation, and the sections say which.
