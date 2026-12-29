@@ -25,7 +25,7 @@ import (
 
 func main() {
 	var (
-		name    = flag.String("encoder", "openh264", "openh264, openh264-high or vaapi")
+		name    = flag.String("encoder", "openh264", "openh264, openh264-high, vaapi or vaapi-high")
 		size    = flag.String("size", "1920x1080", "width x height")
 		fps     = flag.Int("fps", 30, "frames a second")
 		bitrate = flag.Int("bitrate", 4_000_000, "bits a second")
