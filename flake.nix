@@ -74,6 +74,8 @@
               ./go.mod
               ./go.sum
               (lib.fileset.fileFilter (file: file.hasExt "go") ./.)
+              # The streams the tests of the H.264 parser read.
+              ./internal/avc/testdata
             ];
           };
 
@@ -91,7 +93,9 @@
             "vaapi"
             "videoview"
             "wlcapture"
+            "internal/avc"
             "internal/cmd/bench"
+            "internal/cmd/benchdec"
             "examples/viewer"
           ];
 
