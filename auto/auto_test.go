@@ -8,7 +8,6 @@ import (
 	"github.com/ggstaxx/ggvd"
 	"github.com/ggstaxx/ggvd/auto"
 	"github.com/ggstaxx/ggvd/ggvdtest"
-	"github.com/ggstaxx/ggvd/h264"
 	"github.com/ggstaxx/ggvd/vaapi"
 )
 
@@ -83,19 +82,7 @@ func TestDecoderFallsBack(t *testing.T) {
 	defer dec.Close()
 	// The stream as one packet a picture, sent three times over: each
 	// time it begins with its one key frame.
-	var packets [][]byte
-	var cur []byte
-	slices := false
-	for unit := range h264.Units(data) {
-		k := h264.Type(unit)
-		slice := k == h264.Slice || k == h264.IDR
-		if slices && (!slice || unit[1]&0x80 != 0) {
-			packets, cur, slices = append(packets, cur), nil, false
-		}
-		cur = append(append(cur, 0, 0, 0, 1), unit...)
-		slices = slices || slice
-	}
-	packets = append(packets, cur)
+	packets := pictures(data)
 	pictures, last := 0, 0
 	for round := range 3 {
 		for _, p := range packets {
