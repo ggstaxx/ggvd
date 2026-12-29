@@ -5,6 +5,9 @@ package wlcapture_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,6 +55,7 @@ func TestCaptureEncodeDecode(t *testing.T) {
 	for _, c := range encoders {
 		t.Run(c.name, func(t *testing.T) {
 			output := testOutput(t)
+			before := outputs()
 			screen, err := wltest.Show(output)
 			if err != nil {
 				t.Fatal(err)
@@ -90,6 +94,7 @@ func TestCaptureEncodeDecode(t *testing.T) {
 			settle := time.Now().Add(1500 * time.Millisecond)
 			want := ggvd.NewFrame(ggvd.FormatBGRX, screen.Width, screen.Height)
 			back := ggvd.NewFrame(ggvd.FormatBGRX, screen.Width, screen.Height)
+			captured := ggvd.NewFrame(ggvd.FormatBGRX, screen.Width, screen.Height)
 			last, checked, distinct, unread := -1, 0, 0, 0
 			worst, sum := 100.0, 0.0
 			var took time.Duration
@@ -101,6 +106,13 @@ func TestCaptureEncodeDecode(t *testing.T) {
 				if c.gpu && f.DMABuf == nil {
 					f.Release()
 					t.Skip("the frames are not in GPU memory")
+				}
+				// What was captured, to tell a capture that went wrong
+				// from a codec that did, when a picture is poor.
+				if !c.gpu {
+					if err := ggvd.Convert(captured, f); err != nil {
+						t.Fatal(err)
+					}
 				}
 				in := f
 				if c.gpu {
@@ -131,7 +143,12 @@ func TestCaptureEncodeDecode(t *testing.T) {
 				}
 				n := ggvdtest.Number(back)
 				if n < last || n > last+30 && last >= 0 {
+					if !c.gpu {
+						ggvdtest.Draw(want, last+1)
+						t.Logf("picture %d after picture %d: as captured it is picture %d, of %dx%d; against picture %d, %s", n, last, ggvdtest.Number(captured), f.Width, f.Height, last+1, differs(want, captured))
+					}
 					if unread++; unread > c.unread {
+						disturbed(t, before)
 						t.Fatalf("picture %d after picture %d", n, last)
 					}
 					continue
@@ -145,16 +162,81 @@ func TestCaptureEncodeDecode(t *testing.T) {
 				worst, sum = min(worst, psnr), sum+psnr
 				if psnr < c.floor-4 {
 					unread++
+					if !c.gpu {
+						was := ggvdtest.Number(captured)
+						ggvdtest.Draw(want, was)
+						t.Logf("picture %d is %.1f dB from what was drawn after the codec; as captured it is picture %d, %.1f dB from what was drawn", n, psnr, was, ggvdtest.PSNR(want, captured))
+						t.Log(differs(want, captured))
+					}
 				}
 				checked++
 			}
 			t.Logf("%dx%d: %d pictures, %d of them new, %.1f dB from what was drawn and the worst %.1f dB; %v to encode and decode one", screen.Width, screen.Height, checked, distinct, sum/float64(checked), worst, (took / time.Duration(checked)).Round(100*time.Microsecond))
 			if mean := sum / float64(checked); mean < c.floor || unread > c.unread {
+				disturbed(t, before)
 				t.Errorf("the pictures are %.1f dB from what was drawn, the worst %.1f dB, and %d are poor or cannot be told", mean, worst, unread)
 			}
 			if distinct < 20 {
 				t.Errorf("%d new pictures in %d frames", distinct, checked)
 			}
 		})
+	}
+}
+
+// differs says where two pictures of red, green and blue are not the
+// same, and what b has there: enough to tell a picture that is late
+// from one that something else was drawn over.
+func differs(a, b *ggvd.Frame) string {
+	x0, y0, x1, y1 := a.Width, a.Height, -1, -1
+	n := 0
+	var sum [3]int
+	colors := map[[3]byte]int{}
+	for y := range a.Height {
+		ra, rb := a.Planes[0].Data[y*a.Planes[0].Stride:], b.Planes[0].Data[y*b.Planes[0].Stride:]
+		for x := range a.Width {
+			d := 0
+			for c := range 3 {
+				d = max(d, max(int(ra[4*x+c])-int(rb[4*x+c]), int(rb[4*x+c])-int(ra[4*x+c])))
+			}
+			if d <= 24 {
+				continue
+			}
+			n++
+			x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
+			for c := range 3 {
+				sum[c] += int(rb[4*x+c])
+			}
+			if len(colors) < 1000 {
+				colors[[3]byte{rb[4*x+2], rb[4*x+1], rb[4*x]}]++
+			}
+		}
+	}
+	if n == 0 {
+		return "no pixel differs by more than 24"
+	}
+	return fmt.Sprintf("%d of %d pixels differ, within %d,%d to %d,%d; there the capture has %d colors at least, and red %d, green %d, blue %d on average",
+		n, a.Width*a.Height, x0, y0, x1, y1, len(colors), sum[2]/n, sum[1]/n, sum[0]/n)
+}
+
+// outputs lists the outputs of the compositor and their sizes.
+func outputs() string {
+	list, _ := wlcapture.Outputs()
+	var names []string
+	for _, o := range list {
+		names = append(names, fmt.Sprintf("%s %dx%d", o.Name, o.Width, o.Height))
+	}
+	slices.Sort(names)
+	return strings.Join(names, ", ")
+}
+
+// disturbed skips a test whose pictures went wrong while the outputs of
+// the compositor changed. A compositor that gains, loses or resizes an
+// output draws the others anew with its animations, and those are what
+// was captured then, rightly. The tests of this module do not do that
+// to each other (wltest.Lock); another program may.
+func disturbed(t *testing.T, before string) {
+	t.Helper()
+	if now := outputs(); now != before {
+		t.Skipf("the outputs of the compositor changed during the test, from %s to %s: what was captured is what it drew meanwhile", before, now)
 	}
 }
