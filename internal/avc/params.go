@@ -53,6 +53,13 @@ type SPS struct {
 func (s *SPS) Width() int  { return 16*s.WidthMbs - s.CropLeft - s.CropRight }
 func (s *SPS) Height() int { return 16*s.HeightMbs - s.CropTop - s.CropBottom }
 
+// Fits reports whether the pictures are no larger than w by h, both as they
+// are shown and as they are decoded. Cropping makes a picture smaller, but
+// not the memory it is decoded in, which is whole macroblocks.
+func (s *SPS) Fits(w, h int) bool {
+	return s.Width() <= w && s.Height() <= h && 16*(s.WidthMbs-1) < w && 16*(s.HeightMbs-1) < h
+}
+
 // PPS is a picture parameter set.
 type PPS struct {
 	ID, SPSID                  uint8
