@@ -18,6 +18,8 @@ func newEncoder(name string, cfg ggvd.EncoderConfig, threads int) (ggvd.Encoder,
 		return vaapi.NewEncoder(cfg, vaapi.EncoderOptions{})
 	case "vaapi-high":
 		return vaapi.NewEncoder(cfg, vaapi.EncoderOptions{Profile: vaapi.High})
+	case "vaapi-high-cpu":
+		return vaapi.NewEncoder(cfg, vaapi.EncoderOptions{Profile: vaapi.High, ConvertOnCPU: true})
 	}
 	return nil, fmt.Errorf("no encoder called %q", name)
 }
