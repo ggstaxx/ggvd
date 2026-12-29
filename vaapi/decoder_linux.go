@@ -210,6 +210,10 @@ func (d *Decoder) configure(s *avc.SPS) error {
 	if !s.Fits(d.o.MaxWidth, d.o.MaxHeight) {
 		return fmt.Errorf("vaapi: %w: pictures of %dx%d in %dx%d", ggvd.ErrUnsupported, s.Width(), s.Height(), 16*s.WidthMbs, 16*s.HeightMbs)
 	}
+	if s.WidthMbs*s.HeightMbs > 1<<16 {
+		// VA-API has 16 bits for the first macroblock of a slice.
+		return fmt.Errorf("vaapi: %w: pictures of %d macroblocks", ggvd.ErrUnsupported, s.WidthMbs*s.HeightMbs)
+	}
 	if d.sps != nil && d.profile == profile && d.sps.WidthMbs == s.WidthMbs && d.sps.HeightMbs == s.HeightMbs {
 		d.sps = s
 		return nil
