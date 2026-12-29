@@ -13,6 +13,10 @@
 //		}
 //	}()
 //	return video.View(videoview.Options{})
+//
+// Show copies the frame. Take does not copy a frame that is in GPU
+// memory: the views draw that memory, and the Video releases the frame
+// when it is done with it.
 package videoview
 
 import (
@@ -46,8 +50,16 @@ type Video struct {
 
 	// mu guards what follows.
 	mu sync.Mutex
-	// front is the picture to draw, in RGBA, or nil before the first.
+	// front is the picture to draw, in RGBA, when held is nil.
 	front *ggvd.Frame
+	// held is the picture to draw when it is a frame in GPU memory that
+	// was taken, and noImport says that the GPU of the window draws none.
+	held     *held
+	noImport bool
+	// direct says that a view drew a frame from its own memory.
+	direct bool
+	// width and height are the size of the picture, or zero without one.
+	width, height int
 	// version counts the pictures, for a view to know a new one by.
 	version uint64
 	views   map[*view]struct{}
@@ -78,15 +90,11 @@ func (v *Video) Show(frame *ggvd.Frame) error {
 	}
 	v.mu.Lock()
 	v.front, v.back = v.back, v.front
-	v.version++
-	views := make([]*view, 0, len(v.views))
-	for w := range v.views {
-		views = append(views, w)
-	}
+	v.width, v.height = frame.Width, frame.Height
+	old := v.replace(nil)
 	v.mu.Unlock()
-	for _, w := range views {
-		w.port.Post(func(u ggui.UI) { u.Set(w.arrived, u.Peek(w.arrived)+1) })
-	}
+	old.Release()
+	v.wake()
 	return nil
 }
 
@@ -95,7 +103,26 @@ func (v *Video) Show(frame *ggvd.Frame) error {
 func (v *Video) Clear() {
 	v.mu.Lock()
 	v.front = nil
+	v.width, v.height = 0, 0
+	old := v.replace(nil)
+	v.mu.Unlock()
+	old.Release()
+	v.wake()
+}
+
+// replace makes h the frame in GPU memory that is shown, or none, and
+// counts a new picture. It returns the frame to release for it, if there
+// is one, which is done without v.mu. v.mu is held.
+func (v *Video) replace(h *held) *ggvd.Frame {
+	old := v.held
+	v.held = h
 	v.version++
+	return old.unref()
+}
+
+// wake has the views paint again.
+func (v *Video) wake() {
+	v.mu.Lock()
 	views := make([]*view, 0, len(v.views))
 	for w := range v.views {
 		views = append(views, w)
@@ -111,10 +138,7 @@ func (v *Video) Clear() {
 func (v *Video) Size() (width, height int) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.front == nil {
-		return 0, 0
-	}
-	return v.front.Width, v.front.Height
+	return v.width, v.height
 }
 
 // View is a widget that shows the video: as large as its frames, or
@@ -145,9 +169,11 @@ type view struct {
 	// its layout and its paint follow.
 	arrived *ggui.StateValue[int]
 
-	// texture holds the picture of version, when it is not nil.
-	texture *ggfx.Image
-	version uint64
+	// texture holds the picture of version, when it is not nil. It is
+	// the memory of a frame itself when external is set.
+	texture  *ggfx.Image
+	external bool
+	version  uint64
 }
 
 func (w *view) Layout(lc *ggui.Layout, c ggui.Constraints) ggui.Size {
@@ -193,17 +219,29 @@ func (w *view) Paint(pc *ggui.Paint) {
 func (w *view) upload() (width, height int) {
 	v := w.video
 	v.mu.Lock()
+	if w.texture != nil && w.version == v.version {
+		defer v.mu.Unlock()
+		return v.width, v.height
+	}
+	if v.held != nil {
+		// A frame the GPU does not take is copied to front here.
+		ok, old := w.adopt()
+		if ok {
+			defer v.mu.Unlock()
+			return v.width, v.height
+		}
+		v.mu.Unlock()
+		old.Release()
+		v.mu.Lock()
+	}
 	defer v.mu.Unlock()
-	if v.front == nil {
+	width, height = v.width, v.height
+	if v.front == nil || width == 0 || v.held != nil {
 		w.drop()
 		w.version = v.version
 		return 0, 0
 	}
-	width, height = v.front.Width, v.front.Height
-	if w.texture != nil && w.version == v.version {
-		return width, height
-	}
-	if w.texture != nil && w.texture.Bounds().Size() != image.Pt(width, height) {
+	if w.texture != nil && (w.external || w.texture.Bounds().Size() != image.Pt(width, height)) {
 		w.drop()
 	}
 	if w.texture == nil {
@@ -224,5 +262,10 @@ func (w *view) drop() {
 	size := w.texture.Bounds().Size()
 	w.texture.Deallocate()
 	w.texture = nil
+	if w.external {
+		// The memory belongs to a frame, and goes back with it.
+		w.external = false
+		return
+	}
 	ggui.AccountTexture(ggui.TextureImages, -ggui.ImageBytes(size.X, size.Y, ggfx.PixelFormatRGBA))
 }
