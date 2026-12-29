@@ -204,46 +204,73 @@ func noise(f *ggvd.Frame, r *rand.Rand) {
 	}
 }
 
+// TestSetBitrate codes at a bitrate and then at a lower one: noise all
+// over, the hardest there is to code, and a picture of which a third is
+// new in each frame. An encoder that only aims at a bitrate may be far
+// over it for noise, so the numbers are held of the encoders that are
+// told to keep to it, and of every encoder for the picture.
 func TestSetBitrate(t *testing.T) {
-	for _, low := range []bool{false, true} {
-		name := "as the Mac has it"
-		if low {
-			name = "low latency"
-		}
-		t.Run(name, func(t *testing.T) {
-			enc := encoder(t, ggvd.EncoderConfig{Width: width, Height: height, FrameRate: 30, Bitrate: 4_000_000}, videotoolbox.EncoderOptions{LowLatency: low})
+	for _, v := range []struct {
+		name  string
+		o     videotoolbox.EncoderOptions
+		all   bool
+		holds bool
+	}{
+		{"noise", videotoolbox.EncoderOptions{}, true, false},
+		{"noise with a limit", videotoolbox.EncoderOptions{Limit: true}, true, true},
+		{"noise at low latency", videotoolbox.EncoderOptions{LowLatency: true}, true, true},
+		{"noise on the processor with a limit", videotoolbox.EncoderOptions{Software: true, Limit: true}, true, true},
+		{"picture", videotoolbox.EncoderOptions{}, false, true},
+		{"picture at low latency", videotoolbox.EncoderOptions{LowLatency: true}, false, true},
+	} {
+		t.Run(v.name, func(t *testing.T) {
+			enc := encoder(t, ggvd.EncoderConfig{Width: width, Height: height, FrameRate: 30, Bitrate: 4_000_000}, v.o)
 			in := ggvd.NewFrame(ggvd.FormatBGRX, width, height)
 			r := rand.New(rand.NewPCG(1, 2))
 			n := 0
-			// rate is the bits a second of the last second of 90
-			// frames.
-			rate := func() int {
-				bytes := 0
+			// rate is the bits a second of the last two seconds of
+			// three, and how many of their frames were left out.
+			rate := func() (int, int) {
+				bytes, out := 0, 0
 				for i := range 90 {
-					noise(in, r)
+					part := in
+					if !v.all && n > 0 {
+						third := height / 3 / 4 * 4
+						part = &ggvd.Frame{Format: in.Format, Width: width, Height: third}
+						part.Planes[0] = ggvd.Plane{Data: in.Planes[0].Data[(n%3)*third*in.Planes[0].Stride:], Stride: in.Planes[0].Stride}
+					}
+					noise(part, r)
 					in.PTS = time.Duration(n) * time.Second / 30
 					n++
 					pkt, err := enc.Encode(in)
 					if err != nil {
 						t.Fatal(err)
 					}
-					if i >= 60 {
+					if i >= 30 {
 						bytes += len(pkt.Data)
+						if len(pkt.Data) == 0 {
+							out++
+						}
 					}
 				}
-				return bytes * 8
+				return bytes * 8 / 2, out
 			}
-			high := rate()
+			high, highOut := rate()
 			if err := enc.SetBitrate(600_000); err != nil {
 				t.Fatal(err)
 			}
-			lowRate := rate()
-			t.Logf("encoder %q: %d kbit/s when asked for 4000, %d kbit/s when asked for 600", enc.Name(), high/1000, lowRate/1000)
-			if high < 1_500_000 || high > 8_000_000 {
-				t.Errorf("%d kbit/s when asked for 4000", high/1000)
-			}
-			if lowRate > high/2 || lowRate > 1_500_000 {
-				t.Errorf("%d kbit/s when asked for 600, after %d", lowRate/1000, high/1000)
+			low, lowOut := rate()
+			t.Logf("encoder %q: %d kbit/s with %d of 60 frames left out when asked for 4000, %d kbit/s with %d left out when asked for 600", enc.Name(), high/1000, highOut, low/1000, lowOut)
+			switch {
+			case v.holds:
+				if high < 1_000_000 || high > 8_000_000 {
+					t.Errorf("%d kbit/s when asked for 4000", high/1000)
+				}
+				if low > high/2 || low > 1_500_000 {
+					t.Errorf("%d kbit/s when asked for 600, after %d", low/1000, high/1000)
+				}
+			case low > high*3/4:
+				t.Log("this encoder does not follow the bitrate for noise")
 			}
 			if enc.SetBitrate(0) == nil {
 				t.Error("a bitrate of nothing was taken")

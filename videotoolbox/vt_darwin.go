@@ -48,6 +48,8 @@ var (
 	cfDictionaryCreateMutable func(allocator uintptr, capacity int, keys, values uintptr) uintptr
 	cfDictionarySetValue      func(dict, key, value uintptr)
 	cfNumberCreate            func(allocator uintptr, kind int, value unsafe.Pointer) uintptr
+	cfArrayCreateMutable      func(allocator uintptr, capacity int, callbacks uintptr) uintptr
+	cfArrayAppendValue        func(array, value uintptr)
 )
 
 // Objects of the frameworks that are keys and values. One that an old
@@ -55,6 +57,7 @@ var (
 var (
 	cfTrue, cfFalse                  uintptr
 	dictionaryKeys, dictionaryValues uintptr
+	arrayCallbacks                   uintptr
 
 	keyRealTime, keyAllowReordering, keyProfileLevel, keyAverageBitRate   uintptr
 	keyExpectedFrameRate, keyMaxKeyFrameInterval, keyDataRateLimits       uintptr
@@ -116,6 +119,8 @@ func loadAll() error {
 		{&cfDictionaryCreateMutable, apple.CoreFoundation, "CFDictionaryCreateMutable"},
 		{&cfDictionarySetValue, apple.CoreFoundation, "CFDictionarySetValue"},
 		{&cfNumberCreate, apple.CoreFoundation, "CFNumberCreate"},
+		{&cfArrayCreateMutable, apple.CoreFoundation, "CFArrayCreateMutable"},
+		{&cfArrayAppendValue, apple.CoreFoundation, "CFArrayAppendValue"},
 	} {
 		if err := apple.Register(f.fn, f.lib, f.name); err != nil {
 			return err
@@ -127,6 +132,9 @@ func loadAll() error {
 		return fmt.Errorf("%w: %v", ggvd.ErrUnavailable, err)
 	}
 	if dictionaryValues, err = purego.Dlsym(apple.CoreFoundation, "kCFTypeDictionaryValueCallBacks"); err != nil {
+		return fmt.Errorf("%w: %v", ggvd.ErrUnavailable, err)
+	}
+	if arrayCallbacks, err = purego.Dlsym(apple.CoreFoundation, "kCFTypeArrayCallBacks"); err != nil {
 		return fmt.Errorf("%w: %v", ggvd.ErrUnavailable, err)
 	}
 	for _, c := range []struct {
@@ -199,6 +207,22 @@ func boolean(v bool) uintptr {
 		return cfTrue
 	}
 	return cfFalse
+}
+
+// setLimit holds a session to a number of bytes in any second, or does
+// nothing where VideoToolbox has no such limit.
+func setLimit(session uintptr, bytes int32) int32 {
+	if keyDataRateLimits == 0 {
+		return 0
+	}
+	a := cfArrayCreateMutable(0, 2, arrayCallbacks)
+	defer apple.CFRelease(a)
+	for _, v := range []int32{bytes, 1} {
+		n := number(v)
+		cfArrayAppendValue(a, n)
+		apple.CFRelease(n)
+	}
+	return vtSessionSetProperty(session, keyDataRateLimits, a)
 }
 
 // setNumber sets a property of a session to a number.

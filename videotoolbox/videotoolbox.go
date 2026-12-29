@@ -38,6 +38,11 @@ type EncoderOptions struct {
 	// from macOS 11.3: it holds the bitrate more tightly, and may be
 	// done by another encoder of the system than without it.
 	LowLatency bool
+	// Limit holds the encoder to one and a half times the bitrate in
+	// any second, where it otherwise aims at the bitrate over a longer
+	// time and may be far over it for pictures that are hard to code.
+	// An encoder may leave frames out to keep to it.
+	Limit bool
 }
 
 // DecoderOptions are the settings of a decoder.

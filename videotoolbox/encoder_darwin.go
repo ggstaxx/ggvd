@@ -33,6 +33,7 @@ type Encoder struct {
 	lastPTS       int64
 
 	bitrate  atomic.Int64
+	limit    bool
 	applied  int64
 	forceKey atomic.Bool
 
@@ -138,6 +139,12 @@ func NewEncoder(cfg ggvd.EncoderConfig, o EncoderOptions) (*Encoder, error) {
 	}
 	if st := setNumber(e.session, keyAverageBitRate, int32(cfg.Bitrate)); st != 0 {
 		return fail("a bitrate", st)
+	}
+	e.limit = o.Limit
+	if e.limit {
+		if st := setLimit(e.session, limitOf(int64(cfg.Bitrate))); st != 0 {
+			return fail("a limit of the bitrate", st)
+		}
 	}
 	e.applied = int64(cfg.Bitrate)
 	e.bitrate.Store(int64(cfg.Bitrate))
@@ -254,6 +261,11 @@ func (e *Encoder) Encode(f *ggvd.Frame) (ggvd.Packet, error) {
 		if st := setNumber(e.session, keyAverageBitRate, int32(min(want, 1<<30))); st != 0 {
 			return ggvd.Packet{}, fmt.Errorf("videotoolbox: the bitrate: status %d", st)
 		}
+		if e.limit {
+			if st := setLimit(e.session, limitOf(want)); st != 0 {
+				return ggvd.Packet{}, fmt.Errorf("videotoolbox: the limit of the bitrate: status %d", st)
+			}
+		}
 		e.applied = want
 	}
 	var properties uintptr
@@ -293,6 +305,10 @@ func (e *Encoder) Encode(f *ggvd.Frame) (ggvd.Packet, error) {
 	}
 	return ggvd.Packet{Data: e.out, PTS: f.PTS, Key: e.key}, nil
 }
+
+// limitOf is the bytes in a second that Options.Limit allows for a
+// bitrate: one and a half times it.
+func limitOf(bitrate int64) int32 { return int32(min(bitrate*3/16, 1<<30)) }
 
 // frameDropped is kVTEncodeInfo_FrameDropped.
 const frameDropped = 2
