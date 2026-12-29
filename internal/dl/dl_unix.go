@@ -24,3 +24,8 @@ func Call(fn uintptr, args ...uintptr) uintptr {
 	r, _, _ := purego.SyscallN(fn, args...)
 	return r
 }
+
+// Callback makes a C function that calls fn, a Go function of integer
+// and pointer arguments with at most one such result. It is never freed,
+// and a program has room for some two thousand of them: make each once.
+func Callback(fn any) uintptr { return purego.NewCallback(fn) }
