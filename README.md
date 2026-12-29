@@ -52,6 +52,7 @@ return video.View(videoview.Options{Alt: "Screen of Ada"})
 |---|---|
 | `ggvd` | frames, pixel format conversion, and the Source, Encoder and Decoder interfaces |
 | `wlcapture` | captures an output or a window of a Wayland compositor (ext-image-copy-capture) |
+| `portal` | captures what the user picks in the dialog of the desktop (ScreenCast portal, PipeWire) |
 | `vaapi` | H.264 encoder on the GPU, with VA-API |
 | `openh264` | H.264 encoder and decoder on the processor, with libopenh264 |
 | `auto` | the encoder and decoder the machine has: the GPU, or else the processor |
@@ -71,7 +72,7 @@ and the measurements are in [docs/design.md](docs/design.md).
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
-| Capture | `wlcapture`: Hyprland, Sway and other wlroots compositors, niri, COSMIC. Not GNOME or KDE, which need the portal: not written | not written | not written |
+| Capture | `wlcapture`, run: Hyprland, Sway and other wlroots compositors, niri, COSMIC. `portal`, run in parts and not yet with a real dialog: those, GNOME and KDE | not written | not written |
 | Encode on the GPU | `vaapi`: Intel, run; AMD, not run | not written | not written |
 | Encode and decode on the processor | `openh264`, run | `openh264`, never run | `openh264`, never run |
 | Show | `videoview`, run | `videoview`, never run | `videoview`, never run |
@@ -83,7 +84,8 @@ i5-1135G7), `vaapi` takes 6 ms a frame and a third of one core, most of
 it converting the pixels, and `openh264` takes 13 ms and more than a
 whole core. OpenH264 is the fallback, and a good one up to 1280x720.
 
-`vaapi` needs libva and the driver of the GPU: `intel-media-driver` for
+`portal` needs xdg-desktop-portal and libpipewire-0.3, which a desktop
+with PipeWire has. `vaapi` needs libva and the driver of the GPU: `intel-media-driver` for
 Intel, Mesa for AMD. `vainfo` lists `VAEntrypointEncSlice` for H.264 when
 it will work.
 

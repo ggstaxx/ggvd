@@ -34,7 +34,7 @@ from documentation and source, and is marked so.
 
 | Way | Works on | Picker | Verdict |
 |---|---|---|---|
-| xdg-desktop-portal ScreenCast + PipeWire | GNOME, KDE, wlroots, Hyprland, sandboxes | the system's | chosen, for applications |
+| xdg-desktop-portal ScreenCast + PipeWire | GNOME, KDE, wlroots, Hyprland, sandboxes | the system's | chosen, where the user picks |
 | ext-image-copy-capture-v1 | wlroots 0.19+, Hyprland, niri, COSMIC | none | chosen, for tests and for apps that pick themselves |
 | wlr-screencopy-unstable-v1 | older wlroots, Hyprland | none | not now: the protocol above replaces it |
 | X11 (MIT-SHM, Composite, Damage) | X11 sessions | none | later |
@@ -84,7 +84,26 @@ the picture. Capturing a window was run once by hand, on the window of
 the viewer example, and has no test. DMA-BUF buffers, which would spare
 the copy, are not written.
 
-The portal backend is not written yet.
+Package `portal` is the portal backend: the D-Bus side with
+github.com/godbus/dbus, which is pure Go, and libpipewire through purego,
+on a goroutine locked to its thread that iterates the loop itself. It
+asks for raw video in BGRx, BGRA, RGBx or RGBA, in memory it can map,
+copies each buffer to a frame, and drops a frame nobody read when the
+next comes. A restore token is kept for the next time. Run, in parts:
+
+- The PipeWire side, against a node of GStreamer test pictures on the
+  PipeWire of the session: frames of the size and rate that were sent,
+  the four formats with the right colours, times from the header of the
+  stream.
+- The D-Bus side, against a fake portal on a bus of the test: the
+  calls, their options, a refusal by the user, a bus without a portal;
+  and the two together, the fake portal handing out a connection to
+  PipeWire and the test node.
+- The parameters are the bytes that the macros of PipeWire build,
+  compared in a test.
+
+The real portal with its dialog needs a person, and was not run yet.
+DMA-BUF buffers and the cursor as metadata are not taken.
 
 An application that wants the user's consent and every desktop takes the
 portal. One that draws its own picker on a compositor that allows it, or
@@ -359,7 +378,8 @@ Run on the machine above, and on nothing else:
 Not run: anything on macOS or Windows, where the packages are only
 checked to build (`go vet` with GOOS set); AMD and NVIDIA GPUs; GNOME
 and KDE; OpenH264 versions other than 2.7.0, whose
-layouts were read from their headers. Not written: the portal and
-PipeWire, DMA-BUF paths, hardware decoding, the macOS and Windows
+layouts were read from their headers; the real portal and its dialog,
+of which each part was run against a stand-in (see Capture). Not
+written: DMA-BUF paths, hardware decoding, the macOS and Windows
 backends. What this document says about those is a plan or a reading of
 documentation, and the sections say which.
