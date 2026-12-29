@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"golang.org/x/sys/unix"
 
 	"github.com/ggstaxx/ggvd"
 	"github.com/ggstaxx/ggvd/ggvdtest"
@@ -238,6 +239,15 @@ func startRealPortal(t *testing.T) *realPortal {
 // ErrCancelled.
 func TestPortalOfHyprland(t *testing.T) {
 	p := startRealPortal(t)
+	t.Run("memory", func(t *testing.T) { portalOfHyprland(t, p, false) })
+	// And in GPU memory: the same, with every frame a DMA-BUF that is
+	// read through its mapping.
+	t.Run("GPU memory", func(t *testing.T) { portalOfHyprland(t, p, true) })
+}
+
+func portalOfHyprland(t *testing.T, p *realPortal, gpu bool) {
+	before := p.picked(t)
+	defer os.Remove(filepath.Join(p.dir, "cancel"))
 	screen, err := wltest.Show(p.output)
 	if err != nil {
 		t.Fatal(err)
@@ -250,12 +260,12 @@ func TestPortalOfHyprland(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	src, err := Open(ctx, Options{Kinds: Screens, Persist: true})
+	src, err := Open(ctx, Options{Kinds: Screens, Persist: true, DMABuf: gpu})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer src.Close()
-	if n := p.picked(t); n != 1 {
+	if n := p.picked(t) - before; n != 1 {
 		t.Errorf("the picker ran %d times for one Open", n)
 	}
 	token := src.RestoreToken()
@@ -265,6 +275,8 @@ func TestPortalOfHyprland(t *testing.T) {
 
 	want := ggvd.NewFrame(ggvd.FormatBGRX, screen.Width, screen.Height)
 	same := ggvd.NewFrame(ggvd.FormatBGRX, screen.Width, screen.Height)
+	// The buffers of the desktop that frames came in.
+	buffers := map[uint64]bool{}
 	// read takes a frame and says which picture it is, or -1 for a
 	// frame that is none of them.
 	read := func(src *Source, within time.Duration) (n int, pts time.Duration, err error) {
@@ -277,6 +289,24 @@ func TestPortalOfHyprland(t *testing.T) {
 		defer f.Release()
 		if f.Width != screen.Width || f.Height != screen.Height || !f.Format.IsRGB() {
 			t.Fatalf("a frame of %v %dx%d for an output of %dx%d", f.Format, f.Width, f.Height, screen.Width, screen.Height)
+		}
+		if gpu {
+			d := f.DMABuf
+			if d == nil {
+				out, _ := exec.Command("sh", "-c", "pw-dump | jq -c \".[] | select(.info.props[\\\"media.class\\\"]==\\\"Video/Source\\\") | {n: .info.props[\\\"node.name\\\"], f: .info.params.EnumFormat}\"").CombinedOutput()
+				t.Logf("ZZ %s", out)
+				t.Skip("the portal gives no frames in GPU memory")
+			}
+			if len(d.Planes) != 1 || d.Planes[0].FD < 0 || int(d.Planes[0].Stride) < 4*f.Width || d.FourCC != f.Format.FourCC() || !f.InMemory() {
+				t.Fatalf("a DMA-BUF of %+v, mapped %v", d, f.InMemory())
+			}
+			var st unix.Stat_t
+			if err := unix.Fstat(d.Planes[0].FD, &st); err != nil {
+				t.Fatal(err)
+			}
+			buffers[st.Ino] = true
+		} else if f.DMABuf != nil {
+			t.Fatal("a frame in GPU memory that was not asked for")
 		}
 		if err := ggvd.Convert(same, f); err != nil {
 			t.Fatal(err)
@@ -326,7 +356,7 @@ func TestPortalOfHyprland(t *testing.T) {
 		seen[n] = true
 	}
 	took := time.Since(start)
-	t.Logf("%d frames in %v: %d pictures of them, the last picture %d", frames, took.Round(time.Millisecond), len(seen), lastN)
+	t.Logf("%d frames in %v: %d pictures of them, the last picture %d, in %d buffers of the GPU", frames, took.Round(time.Millisecond), len(seen), lastN, len(buffers))
 	if wrong > 0 {
 		t.Errorf("%d of %d frames are no picture that was drawn", wrong, frames)
 	}
@@ -338,6 +368,32 @@ func TestPortalOfHyprland(t *testing.T) {
 	}
 	if len(seen) < frames/2 {
 		t.Errorf("%d pictures in %d frames", len(seen), frames)
+	}
+
+	// A frame that is kept while the next is read, as a window keeps
+	// the one it shows, does not stop the stream: the desktop has
+	// buffers to go on with.
+	if gpu {
+		var kept *ggvd.Frame
+		pictures := map[int]bool{}
+		for i := range 60 {
+			c, stop := context.WithTimeout(ctx, 10*time.Second)
+			f, err := src.ReadFrame(c)
+			stop()
+			if err != nil {
+				t.Fatalf("frame %d with one kept: %v", i, err)
+			}
+			if err := ggvd.Convert(same, f); err != nil {
+				t.Fatal(err)
+			}
+			pictures[ggvdtest.Number(same)] = true
+			kept.Release()
+			kept = f
+		}
+		kept.Release()
+		if len(pictures) < 30 {
+			t.Errorf("%d pictures in 60 frames while one frame was kept", len(pictures))
+		}
 	}
 
 	// Close ends a read that waits, and what comes after.
@@ -366,11 +422,11 @@ func TestPortalOfHyprland(t *testing.T) {
 	}
 
 	// The token brings the output back, and the picker is not asked.
-	again, err := Open(ctx, Options{Kinds: Screens, Persist: true, RestoreToken: token})
+	again, err := Open(ctx, Options{Kinds: Screens, Persist: true, RestoreToken: token, DMABuf: gpu})
 	if err != nil {
 		t.Fatalf("with the restore token: %v", err)
 	}
-	if n := p.picked(t); n != 1 {
+	if n := p.picked(t) - before; n != 1 {
 		t.Errorf("the picker ran %d times, though the second Open had a token", n)
 	}
 	if again.RestoreToken() == "" {
@@ -389,7 +445,7 @@ func TestPortalOfHyprland(t *testing.T) {
 		}
 		t.Errorf("with a picker that chose nothing: %v", err)
 	}
-	if n := p.picked(t); n != 2 {
+	if n := p.picked(t) - before; n != 2 {
 		t.Errorf("the picker ran %d times in all, want 2", n)
 	}
 }

@@ -211,7 +211,7 @@ func (s *Source) start(ctx context.Context, o Options) error {
 		return fmt.Errorf("portal: OpenPipeWireRemote: %w", err)
 	}
 	// The stream takes the connection over.
-	s.stream, err = openStream(int(fd), streams[0].Node)
+	s.stream, err = openStream(int(fd), streams[0].Node, o.DMABuf)
 	return err
 }
 

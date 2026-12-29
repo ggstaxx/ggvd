@@ -48,6 +48,13 @@ type Options struct {
 	// desktop still knows, the same thing is captured without a dialog.
 	// A token is good for one use: the Source gives the next.
 	RestoreToken string
+	// DMABuf has the frames in GPU memory as well, as DMA-BUFs, where
+	// the desktop gives them: an encoder on the same GPU takes such a
+	// frame without a copy, and so does a window that draws it. They
+	// can still be read in CPU memory. A frame keeps a buffer of the
+	// desktop until it is released, and the desktop has few: frames
+	// that are held are frames the desktop cannot send.
+	DMABuf bool
 }
 
 // ErrCancelled is what Open returns when the user closed the dialog

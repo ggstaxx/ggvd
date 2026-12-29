@@ -21,7 +21,7 @@ func TestStreamOfNode(t *testing.T) {
 	if err != nil {
 		t.Skip("GGVD_TEST_PIPEWIRE_NODE names no node")
 	}
-	s, err := openStream(-1, uint32(node))
+	s, err := openStream(-1, uint32(node), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,6 +43,37 @@ func TestStreamOfNode(t *testing.T) {
 				t.Errorf("frame %d at %v, after %v", n, f.PTS, last)
 			}
 			last = f.PTS
+			f.Release()
+		case <-s.failed:
+			t.Fatal(s.err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("no frame in five seconds")
+		}
+	}
+}
+
+// A node that has no video in GPU memory, as that of GStreamer above,
+// gives it in mapped memory to a stream that asked for GPU memory.
+func TestStreamFallsBackToMemory(t *testing.T) {
+	node, err := strconv.Atoi(os.Getenv("GGVD_TEST_PIPEWIRE_NODE"))
+	if err != nil {
+		t.Skip("GGVD_TEST_PIPEWIRE_NODE names no node")
+	}
+	s, err := openStream(-1, uint32(node), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	for n := range 5 {
+		select {
+		case f := <-s.frames:
+			if err := f.Check(); err != nil {
+				t.Fatal(err)
+			}
+			if !f.InMemory() {
+				t.Fatalf("frame %d is not in memory", n)
+			}
+			t.Logf("frame %d: %v %dx%d, in GPU memory: %v", n, f.Format, f.Width, f.Height, f.DMABuf != nil)
 			f.Release()
 		case <-s.failed:
 			t.Fatal(s.err)
