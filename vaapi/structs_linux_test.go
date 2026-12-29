@@ -21,6 +21,7 @@ func TestLayout(t *testing.T) {
 		hrd   miscHRDParam
 		ph    packedHeaderParam
 		seg   codedSegment
+		proc  pipelineParam
 	)
 	for _, c := range []struct {
 		name      string
@@ -67,6 +68,18 @@ func TestLayout(t *testing.T) {
 		{"sizeof HRD", unsafe.Sizeof(hrd), 4 + 24},
 		{"sizeof VAEncPackedHeaderParameterBuffer", unsafe.Sizeof(ph), 28},
 		{"sizeof VACodedBufferSegment", unsafe.Sizeof(seg), 48},
+		{"sizeof VARectangle", unsafe.Sizeof(rectangle{}), 8},
+		{"sizeof VAProcColorProperties", unsafe.Sizeof(colorProperties{}), 8},
+		{"sizeof VAProcPipelineParameterBuffer", unsafe.Sizeof(proc), 224},
+		{"proc.surface_region", unsafe.Offsetof(proc.surfaceRegion), 8},
+		{"proc.surface_color_standard", unsafe.Offsetof(proc.surfaceColorStandard), 16},
+		{"proc.output_region", unsafe.Offsetof(proc.outputRegion), 24},
+		{"proc.output_background_color", unsafe.Offsetof(proc.outputBackgroundColor), 32},
+		{"proc.output_color_standard", unsafe.Offsetof(proc.outputColorStandard), 36},
+		{"proc.filters", unsafe.Offsetof(proc.filters), 48},
+		{"proc.num_filters", unsafe.Offsetof(proc.numFilters), 56},
+		{"proc.input_color_properties", unsafe.Offsetof(proc.inputColor), 132},
+		{"proc.output_color_properties", unsafe.Offsetof(proc.outputColor), 140},
 		{"segment.status", unsafe.Offsetof(seg.status), 8},
 		{"segment.buf", unsafe.Offsetof(seg.buf), 16},
 		{"segment.next", unsafe.Offsetof(seg.next), 24},

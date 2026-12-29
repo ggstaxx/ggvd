@@ -46,15 +46,20 @@ func TestEncode(t *testing.T) {
 		name    string
 		profile vaapi.Profile
 		w, h    int
+		// cpu has the pixels converted on the processor, and not by
+		// the GPU.
+		cpu bool
 	}{
-		{"constrained baseline", vaapi.ConstrainedBaseline, 640, 368},
-		{"main", vaapi.Main, 640, 368},
-		{"high", vaapi.High, 640, 368},
+		{"constrained baseline", vaapi.ConstrainedBaseline, 640, 368, false},
+		{"main", vaapi.Main, 640, 368, false},
+		{"high", vaapi.High, 640, 368, false},
 		// A size that is not whole macroblocks is cropped.
-		{"cropped", vaapi.High, 642, 362},
+		{"cropped", vaapi.High, 642, 362, false},
+		{"converted on the processor", vaapi.High, 640, 368, true},
+		{"cropped, converted on the processor", vaapi.High, 642, 362, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			enc := encoder(t, ggvd.EncoderConfig{Width: c.w, Height: c.h, Bitrate: 2_000_000}, vaapi.EncoderOptions{Profile: c.profile})
+			enc := encoder(t, ggvd.EncoderConfig{Width: c.w, Height: c.h, Bitrate: 2_000_000}, vaapi.EncoderOptions{Profile: c.profile, ConvertOnCPU: c.cpu})
 			dec := decoder(t)
 			src, back := ggvd.NewFrame(ggvd.FormatBGRX, c.w, c.h), ggvd.NewFrame(ggvd.FormatBGRX, c.w, c.h)
 			for n := range 40 {
@@ -93,7 +98,8 @@ func TestEncode(t *testing.T) {
 				if got := ggvdtest.Number(back); got != n {
 					t.Errorf("frame %d: decoded picture %d", n, got)
 				}
-				if psnr := ggvdtest.PSNR(src, back); psnr < 28 {
+				// A wrong matrix or range of colours would show here.
+				if psnr := ggvdtest.PSNR(src, back); psnr < 30 {
 					t.Errorf("frame %d: PSNR %.1f dB", n, psnr)
 				}
 			}

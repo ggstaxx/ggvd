@@ -22,4 +22,8 @@ type EncoderOptions struct {
 	// "/dev/dri/renderD128". Empty tries each in turn.
 	Device  string
 	Profile Profile
+	// ConvertOnCPU has frames of red, green and blue converted to the
+	// encoder's format on the processor, and not by the GPU as they are
+	// when the device has a video processor.
+	ConvertOnCPU bool
 }

@@ -21,6 +21,7 @@ import (
 // soon as it has it.
 type Encoder struct {
 	d      *display
+	o      EncoderOptions
 	cfg    ggvd.EncoderConfig
 	stream stream
 	closed bool
@@ -45,6 +46,8 @@ type Encoder struct {
 	// rateChanged says that the driver is to be told the bitrate again.
 	rateChanged bool
 
+	// proc converts on the GPU, when it is not nil.
+	proc *processor
 	nv12 ggvd.Frame
 	out  []byte
 }
@@ -78,7 +81,7 @@ func NewEncoder(cfg ggvd.EncoderConfig, o EncoderOptions) (*Encoder, error) {
 			errs = append(errs, err)
 			continue
 		}
-		e := &Encoder{d: d, cfg: cfg, config: invalidID, context: invalidID, input: invalidID, coded: invalidID, recon: [2]uint32{invalidID, invalidID}}
+		e := &Encoder{d: d, o: o, cfg: cfg, config: invalidID, context: invalidID, input: invalidID, coded: invalidID, recon: [2]uint32{invalidID, invalidID}}
 		e.stream = stream{
 			profile: o.Profile, level: levelFor(cfg.Width, cfg.Height, cfg.FrameRate),
 			width: cfg.Width, height: cfg.Height, frameRate: cfg.FrameRate, log2MaxFrameNum: 8,
@@ -168,11 +171,16 @@ func (e *Encoder) open() error {
 		return err
 	}
 	e.headers = append(e.stream.sps(), e.stream.pps()...)
+	// Without a video processor the pixels are converted here.
+	if !e.o.ConvertOnCPU {
+		e.openProcessor()
+	}
 	return nil
 }
 
 func (e *Encoder) destroy() {
 	v := e.d.va
+	e.closeProcessor()
 	if e.coded != invalidID {
 		dl.Call(v.destroyBuffer, e.dpy(), uintptr(e.coded))
 	}
@@ -192,6 +200,13 @@ func (e *Encoder) destroy() {
 // upload copies a frame to the input surface, as NV12.
 func (e *Encoder) upload(frame *ggvd.Frame) error {
 	v := e.d.va
+	if e.proc != nil && frame.Format.IsRGB() {
+		if e.process(frame) == nil {
+			return nil
+		}
+		// A processor that fails once is not asked again.
+		e.closeProcessor()
+	}
 	var img image
 	if err := e.d.check("vaDeriveImage", dl.Call(v.deriveImage, e.dpy(), uintptr(e.input), uintptr(unsafe.Pointer(&img)))); err != nil {
 		return err
@@ -250,8 +265,12 @@ func (e *Encoder) pad(img image) {
 // buffer makes a parameter buffer of the context from p, a pointer to a
 // structure of size bytes.
 func (e *Encoder) buffer(typ uintptr, size uintptr, p unsafe.Pointer) (uint32, error) {
+	return e.bufferIn(e.context, typ, size, p)
+}
+
+func (e *Encoder) bufferIn(context uint32, typ uintptr, size uintptr, p unsafe.Pointer) (uint32, error) {
 	var id uint32
-	err := e.d.check("vaCreateBuffer", dl.Call(e.d.va.createBuffer, e.dpy(), uintptr(e.context), typ, size, 1, uintptr(p), uintptr(unsafe.Pointer(&id))))
+	err := e.d.check("vaCreateBuffer", dl.Call(e.d.va.createBuffer, e.dpy(), uintptr(context), typ, size, 1, uintptr(p), uintptr(unsafe.Pointer(&id))))
 	return id, err
 }
 
