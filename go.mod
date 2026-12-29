@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/ebitengine/purego v0.11.3
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/ironpark/ggfx v0.18.0
 	github.com/ironpark/ggui v0.38.1
 	golang.org/x/sys v0.51.0
