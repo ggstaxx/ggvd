@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ggstaxx/ggvd"
+	"github.com/ggstaxx/ggvd/auto"
 	"github.com/ggstaxx/ggvd/ggvdtest"
 	"github.com/ggstaxx/ggvd/openh264"
 	"github.com/ggstaxx/ggvd/portal"
@@ -49,8 +50,12 @@ func (s stats) line() string {
 		}
 		return fmt.Sprintf("%dx%d, %.0f frames a second, not encoded, %s", s.width, s.height, s.frames, how)
 	}
-	return fmt.Sprintf("%dx%d, %.0f frames a second, %s: %.0f kbit/s, %.1f ms to encode and %.1f ms to decode a frame, %d key frames",
-		s.width, s.height, s.frames, s.encoder, s.bits/1000, s.encode.Seconds()*1000, s.decode.Seconds()*1000, s.keys)
+	how := ""
+	if s.direct {
+		how = ", drawn from GPU memory"
+	}
+	return fmt.Sprintf("%dx%d, %.0f frames a second, %s: %.0f kbit/s, %.1f ms to encode and %.1f ms to decode a frame, %d key frames%s",
+		s.width, s.height, s.frames, s.encoder, s.bits/1000, s.encode.Seconds()*1000, s.decode.Seconds()*1000, s.keys, how)
 }
 
 // pipeline moves frames from a source through an encoder and a decoder
@@ -116,7 +121,8 @@ func (p *pipeline) codec(width, height int) (enc ggvd.Encoder, dec ggvd.Decoder,
 		}
 		return nil, nil, "", errors.Join(errs...).Error()
 	}
-	dec, err := openh264.NewDecoder(openh264.DecoderOptions{})
+	// Frames in GPU memory, where the window draws them as they are.
+	dec, err := auto.NewDecoder(ggvd.H264, auto.DecoderOptions{DMABuf: videoview.DrawsDMABuf()})
 	if err != nil {
 		enc.Close()
 		return nil, nil, "", err.Error()
