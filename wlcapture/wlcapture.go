@@ -13,9 +13,11 @@ package wlcapture
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,6 +25,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/ggstaxx/ggvd"
+	"github.com/ggstaxx/ggvd/internal/dl"
 	"github.com/ggstaxx/ggvd/internal/wl"
 )
 
@@ -57,6 +60,11 @@ type Options struct {
 	Window string
 	// Cursor has the pointer drawn into the frames.
 	Cursor bool
+	// DMABuf has the frames in GPU memory as well, as DMA-BUFs, which an
+	// encoder on the same GPU takes without a copy. They can still be
+	// read in CPU memory. It needs libgbm and a compositor that takes
+	// linear buffers: without them the frames are as without it.
+	DMABuf bool
 }
 
 const (
@@ -199,6 +207,13 @@ type buffer struct {
 	// goes when it comes back.
 	stale bool
 	frame ggvd.Frame
+
+	// A buffer in GPU memory has these: the buffer object of libgbm, its
+	// DMA-BUF, and where its rows are in data.
+	bo             uintptr
+	fd             int
+	stride, offset int
+	dma            *ggvd.DMABuf
 }
 
 // Source is a capture session. It implements ggvd.Source. Its frames are
@@ -218,6 +233,17 @@ type Source struct {
 	width, height int
 	shmFormat     uint32
 	format        ggvd.PixelFormat
+	// shmPixels is the format of buffers in shared memory, and format
+	// that of the buffers that are made now.
+	shmPixels ggvd.PixelFormat
+
+	// Buffers are in GPU memory while useDMA is set: of dmaFourCC, made
+	// by alloc and handed over through dmabuf.
+	wantDMA   bool
+	useDMA    bool
+	dmaFourCC uint32
+	dmabuf    uint32
+	alloc     *allocator
 	// changed says that it asked for something new.
 	changed bool
 	stopped bool
@@ -240,7 +266,7 @@ func Open(o Options) (*Source, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Source{c: c, released: make(chan struct{}, 1)}
+	s := &Source{c: c, released: make(chan struct{}, 1), wantDMA: o.DMABuf}
 	if err := s.start(o); err != nil {
 		c.Close()
 		return nil, err
@@ -320,17 +346,37 @@ func (s *Source) start(o Options) error {
 	// with done, and comes again when the source changes size.
 	var width, height int
 	var formats []uint32
+	// The device that buffers in GPU memory are to be of, and the
+	// formats it takes linear.
+	var device uint64
+	var linear []uint32
 	c.Handle(s.session, func(opcode uint16, m *wl.Message) {
 		switch opcode {
 		case 0:
 			width, height = int(m.Uint()), int(m.Uint())
 		case 1:
 			formats = append(formats, m.Uint())
+		case 2:
+			if dev := m.Array(); len(dev) == 8 {
+				device = binary.NativeEndian.Uint64(dev)
+			}
+		case 3:
+			format, modifiers := m.Uint(), m.Array()
+			for i := 0; i+8 <= len(modifiers); i += 8 {
+				if binary.NativeEndian.Uint64(modifiers[i:]) == modifierLinear {
+					linear = append(linear, format)
+				}
+			}
 		case 4:
 			s.width, s.height = width, height
-			s.shmFormat, s.format = pick(formats)
+			s.shmFormat, s.shmPixels = pick(formats)
+			s.format = s.shmPixels
+			s.useDMA = false
+			if s.wantDMA {
+				s.pickDMA(device, linear)
+			}
 			s.changed = true
-			formats = nil
+			formats, linear = nil, nil
 		case 5:
 			s.stopped = true
 		}
@@ -408,10 +454,52 @@ func (s *Source) newBuffer() (*buffer, error) {
 func (s *Source) drop(b *buffer) {
 	if !s.closed.Load() {
 		s.c.Send(b.id, 0)
-		s.c.Send(b.pool, 1)
+		if b.pool != 0 {
+			s.c.Send(b.pool, 1)
+		}
 	}
-	unix.Munmap(b.data)
-	b.data = nil
+	s.unmap(b)
+}
+
+// unmap lets go of the memory of a buffer.
+func (s *Source) unmap(b *buffer) {
+	if b.data != nil {
+		unix.Munmap(b.data)
+		b.data = nil
+	}
+	if b.dma != nil {
+		unix.Close(b.fd)
+		dl.Call(s.alloc.g.boDestroy, b.bo)
+		b.dma = nil
+	}
+}
+
+// pickDMA has the buffers made in GPU memory, if the compositor takes a
+// linear format that is known here and the device can be opened.
+func (s *Source) pickDMA(device uint64, linear []uint32) {
+	g, ok := s.c.Find(linuxDmabuf)
+	if !ok || g.Version < 2 {
+		return
+	}
+	for _, want := range drmFormats {
+		if !slices.Contains(linear, want.fourcc) {
+			continue
+		}
+		if s.alloc == nil {
+			alloc, err := newAllocator(device)
+			if err != nil {
+				return
+			}
+			id, err := s.c.Bind(g, 3)
+			if err != nil {
+				alloc.close()
+				return
+			}
+			s.alloc, s.dmabuf = alloc, id
+		}
+		s.useDMA, s.dmaFourCC, s.format = true, want.fourcc, want.format
+		return
+	}
 }
 
 // free finds a buffer to capture into, making one if all are lent and
@@ -440,9 +528,18 @@ func (s *Source) free() (*buffer, error) {
 	if found != nil || n >= maxBuffers {
 		return found, nil
 	}
-	b, err := s.newBuffer()
-	if err != nil {
-		return nil, err
+	var b *buffer
+	var err error
+	if s.useDMA {
+		// A device that makes no buffer leaves shared memory.
+		if b, err = s.newDMABuffer(); err != nil {
+			s.useDMA, s.format = false, s.shmPixels
+		}
+	}
+	if !s.useDMA {
+		if b, err = s.newBuffer(); err != nil {
+			return nil, err
+		}
 	}
 	s.bufMu.Lock()
 	s.buffers = append(s.buffers, b)
@@ -549,9 +646,14 @@ func (s *Source) ReadFrame(ctx context.Context) (*ggvd.Frame, error) {
 		s.bufMu.Lock()
 		b.lent = true
 		s.bufMu.Unlock()
-		b.frame = ggvd.Frame{Format: b.format, Width: b.width, Height: b.height, PTS: pts - s.first}
+		b.frame = ggvd.Frame{Format: b.format, Width: b.width, Height: b.height, PTS: pts - s.first, DMABuf: b.dma}
 		b.frame.Planes[0] = ggvd.Plane{Data: b.data, Stride: 4 * b.width}
+		if b.dma != nil {
+			b.frame.Planes[0] = ggvd.Plane{Data: b.data[b.offset:], Stride: b.stride}
+			b.sync(dmabufSyncStart)
+		}
 		return b.frame.OnRelease(func(*ggvd.Frame) {
+			b.sync(dmabufSyncEnd)
 			s.bufMu.Lock()
 			b.lent = false
 			s.bufMu.Unlock()
@@ -587,11 +689,12 @@ func (s *Source) Close() error {
 	s.bufMu.Lock()
 	defer s.bufMu.Unlock()
 	for _, b := range s.buffers {
-		if b.data != nil {
-			unix.Munmap(b.data)
-			b.data = nil
-		}
+		s.unmap(b)
 	}
 	s.buffers = nil
+	if s.alloc != nil {
+		s.alloc.close()
+		s.alloc = nil
+	}
 	return nil
 }

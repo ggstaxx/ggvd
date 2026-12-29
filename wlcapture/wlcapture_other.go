@@ -31,6 +31,7 @@ type Options struct {
 	Output string
 	Window string
 	Cursor bool
+	DMABuf bool
 }
 
 // Source is a capture session.
