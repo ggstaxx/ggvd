@@ -10,6 +10,7 @@ import (
 	"fmt"
 
 	"github.com/ggstaxx/ggvd"
+	"github.com/ggstaxx/ggvd/h264"
 	"github.com/ggstaxx/ggvd/openh264"
 	"github.com/ggstaxx/ggvd/vaapi"
 )
@@ -32,11 +33,70 @@ func NewEncoder(cfg ggvd.EncoderConfig) (ggvd.Encoder, error) {
 	return nil, errors.Join(err, softErr)
 }
 
-// NewDecoder makes a decoder for a codec. The error wraps
-// ggvd.ErrUnavailable when the machine has none.
-func NewDecoder(codec ggvd.Codec) (ggvd.Decoder, error) {
+// DecoderOptions are the settings of a decoder.
+type DecoderOptions struct {
+	// DMABuf asks for frames in GPU memory where the decoder is on the
+	// GPU and can give them, as vaapi.DecoderOptions says. Other frames
+	// come in CPU memory.
+	DMABuf bool
+}
+
+// NewDecoder makes a decoder for a codec: on the GPU, or on the
+// processor when the GPU has none. The error wraps ggvd.ErrUnavailable
+// when the machine has neither.
+//
+// A GPU decodes less than the codec has. When a stream turns out to be
+// one that it does not decode, the decoder goes on with the processor
+// from the next key frame, which it asks for with ggvd.ErrKeyFrameNeeded.
+func NewDecoder(codec ggvd.Codec, o DecoderOptions) (ggvd.Decoder, error) {
 	if codec != ggvd.H264 {
 		return nil, fmt.Errorf("auto: %w: no decoder but for H.264", ggvd.ErrUnavailable)
 	}
-	return openh264.NewDecoder(openh264.DecoderOptions{})
+	hard, err := vaapi.NewDecoder(vaapi.DecoderOptions{DMABuf: o.DMABuf})
+	if err == nil {
+		return &decoder{hard: hard}, nil
+	}
+	soft, softErr := openh264.NewDecoder(openh264.DecoderOptions{})
+	if softErr == nil {
+		return soft, nil
+	}
+	return nil, errors.Join(err, softErr)
+}
+
+// decoder decodes on the GPU until a stream needs the processor.
+type decoder struct {
+	hard ggvd.Decoder
+	soft ggvd.Decoder
+	// wait says that the processor has not had a key frame yet.
+	wait bool
+}
+
+func (d *decoder) Decode(packet ggvd.Packet) (*ggvd.Frame, error) {
+	if d.hard != nil {
+		f, err := d.hard.Decode(packet)
+		if !errors.Is(err, ggvd.ErrUnsupported) {
+			return f, err
+		}
+		soft, softErr := openh264.NewDecoder(openh264.DecoderOptions{})
+		if softErr != nil {
+			// Nothing else decodes it either.
+			return nil, errors.Join(err, softErr)
+		}
+		d.hard.Close()
+		d.hard, d.soft, d.wait = nil, soft, true
+	}
+	if d.wait {
+		if !h264.IsKey(packet.Data) {
+			return nil, fmt.Errorf("auto: %w", ggvd.ErrKeyFrameNeeded)
+		}
+		d.wait = false
+	}
+	return d.soft.Decode(packet)
+}
+
+func (d *decoder) Close() error {
+	if d.hard != nil {
+		return d.hard.Close()
+	}
+	return d.soft.Close()
 }
