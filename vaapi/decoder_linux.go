@@ -125,6 +125,10 @@ type Decoder struct {
 	last   *avc.SliceHeader
 	begun  bool
 	pool   ggvd.Pool
+	// exp makes the frames in GPU memory, and noExport says that the
+	// device made none.
+	exp      *exporter
+	noExport bool
 }
 
 var _ ggvd.Decoder = (*Decoder)(nil)
@@ -239,6 +243,7 @@ func (d *Decoder) unconfigure() {
 	v := d.d.va
 	d.refs.Reset()
 	d.cur, d.begun = nil, false
+	d.closeExporter()
 	if d.context != invalidID {
 		dl.Call(v.destroyContext, d.dpy(), uintptr(d.context))
 		d.context = invalidID
@@ -352,6 +357,10 @@ func (d *Decoder) Decode(packet ggvd.Packet) (*ggvd.Frame, error) {
 	frame, err := d.output(done, doneSPS)
 	if !done.Ref {
 		d.used[done.ID] = false
+	}
+	if errors.Is(err, errAllLent) {
+		// The picture is decoded, and those after it may refer to it.
+		return nil, err
 	}
 	if err != nil {
 		d.lose()
@@ -554,9 +563,18 @@ func (d *Decoder) finish() (*avc.Picture, *avc.SPS, error) {
 	return cur, sps, nil
 }
 
-// output copies a decoded picture to a frame in CPU memory.
+// output gives a decoded picture as a frame: in GPU memory when that
+// was asked for and the device does it, and else copied to CPU memory.
 func (d *Decoder) output(p *avc.Picture, sps *avc.SPS) (*ggvd.Frame, error) {
 	v := d.d.va
+	if d.o.DMABuf && !d.noExport {
+		f, err := d.export(p, sps)
+		if err == nil || errors.Is(err, errAllLent) {
+			return f, err
+		}
+		d.noExport = true
+		d.closeExporter()
+	}
 	var img image
 	if err := d.d.check("vaDeriveImage", dl.Call(v.deriveImage, d.dpy(), uintptr(d.surfaces[p.ID]), uintptr(unsafe.Pointer(&img)))); err != nil {
 		return nil, err

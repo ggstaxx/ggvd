@@ -27,6 +27,7 @@ type va struct {
 	mapBuffer, unmapBuffer                         uintptr
 	beginPicture, renderPicture, endPicture        uintptr
 	syncSurface, deriveImage, destroyImage         uintptr
+	exportSurfaceHandle                            uintptr
 }
 
 var (
@@ -73,6 +74,7 @@ func load() (*va, error) {
 			"vaSyncSurface", &v.syncSurface,
 			"vaDeriveImage", &v.deriveImage,
 			"vaDestroyImage", &v.destroyImage,
+			"vaExportSurfaceHandle", &v.exportSurfaceHandle,
 		)
 		if err == nil {
 			err = drm.Syms("vaGetDisplayDRM", &v.getDisplayDRM)

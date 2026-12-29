@@ -327,3 +327,109 @@ func TestDecodeWithoutFirstSlice(t *testing.T) {
 		}
 	}
 }
+
+// gpu makes a decoder whose frames are in GPU memory.
+func gpu(t *testing.T) *vaapi.Decoder {
+	t.Helper()
+	dec, err := vaapi.NewDecoder(vaapi.DecoderOptions{DMABuf: true})
+	if errors.Is(err, ggvd.ErrUnavailable) {
+		t.Skipf("no VA-API decoder: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { dec.Close() })
+	return dec
+}
+
+// A frame in GPU memory is read by coding it again, which the encoder
+// does from that memory, and decoding that.
+func TestDecodeToGPUMemory(t *testing.T) {
+	for _, size := range [][2]int{{640, 368}, {642, 362}} {
+		w, h := size[0], size[1]
+		first := encoder(t, ggvd.EncoderConfig{Width: w, Height: h, Bitrate: 4_000_000}, vaapi.EncoderOptions{Profile: vaapi.High})
+		second := encoder(t, ggvd.EncoderConfig{Width: w, Height: h, Bitrate: 4_000_000}, vaapi.EncoderOptions{Profile: vaapi.High})
+		dec, check := gpu(t), hardware(t)
+		src, back := ggvd.NewFrame(ggvd.FormatBGRX, w, h), ggvd.NewFrame(ggvd.FormatBGRX, w, h)
+		for n := range 30 {
+			ggvdtest.Draw(src, n)
+			pkt, err := first.Encode(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f, err := dec.Decode(pkt)
+			if err != nil || f == nil {
+				t.Fatalf("frame %d: %v, %v", n, f, err)
+			}
+			if f.DMABuf == nil || f.InMemory() {
+				f.Release()
+				t.Skip("the device gives no frames in GPU memory")
+			}
+			if f.Width != w || f.Height != h || f.Format != ggvd.FormatBGRX || f.DMABuf.FourCC != ggvd.FormatBGRX.FourCC() || len(f.DMABuf.Planes) != 1 {
+				t.Fatalf("frame %d is %v %dx%d, %+v", n, f.Format, f.Width, f.Height, f.DMABuf)
+			}
+			again, err := second.Encode(f)
+			f.Release()
+			if err != nil {
+				t.Fatal(err)
+			}
+			g, err := check.Decode(again)
+			if err != nil || g == nil {
+				t.Fatalf("frame %d, coded again: %v, %v", n, g, err)
+			}
+			if err := ggvd.Convert(back, g); err != nil {
+				t.Fatal(err)
+			}
+			g.Release()
+			if got := ggvdtest.Number(back); got != n {
+				t.Errorf("frame %d: decoded picture %d", n, got)
+			}
+			if db := ggvdtest.PSNR(src, back); db < 28 {
+				t.Errorf("frame %d of %dx%d: %.1f dB after two codings", n, w, h, db)
+			}
+		}
+	}
+}
+
+func TestDecodeLendsSomeFrames(t *testing.T) {
+	in := clip(t, "baseline.264")
+	dec := gpu(t)
+	var lent []*ggvd.Frame
+	var full error
+	for _, data := range in {
+		f, err := dec.Decode(ggvd.Packet{Data: data})
+		if err != nil {
+			full = err
+			break
+		}
+		if f.DMABuf == nil {
+			f.Release()
+			t.Skip("the device gives no frames in GPU memory")
+		}
+		lent = append(lent, f)
+	}
+	if full == nil || errors.Is(full, ggvd.ErrKeyFrameNeeded) || len(lent) < 4 {
+		t.Fatalf("%d frames lent and none released: %v", len(lent), full)
+	}
+	// Each has memory of its own.
+	seen := map[int]bool{}
+	for _, f := range lent {
+		if fd := f.DMABuf.Planes[0].FD; seen[fd] {
+			t.Errorf("two frames in descriptor %d", fd)
+		} else {
+			seen[fd] = true
+		}
+	}
+	// With one released the stream goes on where it was.
+	lent[0].Release()
+	f, err := dec.Decode(ggvd.Packet{Data: in[len(lent)+1]})
+	if err != nil || f == nil {
+		t.Fatalf("after a frame was released: %v, %v", f, err)
+	}
+	// Frames outlive the decoder.
+	dec.Close()
+	f.Release()
+	for _, f := range lent[1:] {
+		f.Release()
+	}
+}

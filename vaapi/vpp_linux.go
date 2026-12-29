@@ -28,8 +28,7 @@ const (
 )
 
 type rectangle struct {
-	// Its left and top, which are zero here.
-	_, _          int16
+	x, y          int16
 	width, height uint16
 }
 

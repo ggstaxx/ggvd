@@ -37,4 +37,12 @@ type DecoderOptions struct {
 	// pictures are, and each one takes that much GPU memory many times
 	// over: a stream of larger ones is refused as unsupported.
 	MaxWidth, MaxHeight int
+	// DMABuf asks for frames in GPU memory: a DMA-BUF of red, green and
+	// blue each, which the GPU makes of the decoded picture, and no
+	// planes in CPU memory. It is for a window that draws such memory
+	// as it is, as videoview does with Take where the window can. The
+	// decoder lends a dozen such frames at a time, and Decode fails
+	// while all are kept. Where the device cannot make them, frames
+	// come in CPU memory all the same.
+	DMABuf bool
 }
