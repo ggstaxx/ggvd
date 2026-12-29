@@ -207,7 +207,8 @@ func grain(f *ggvd.Frame, r *rand.Rand) {
 // at lower ones, and holds that what comes out follows.
 func TestSetBitrate(t *testing.T) {
 	const seconds = 4
-	targets := []int{4_000_000, 1_500_000, 600_000}
+	const width, height = 640, 360
+	targets := []int{2_000_000, 750_000, 300_000}
 	for _, v := range []struct {
 		name string
 		o    videotoolbox.EncoderOptions
