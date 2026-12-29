@@ -88,8 +88,14 @@ func TestEncodeWhatIsCaptured(t *testing.T) {
 				t.Errorf("frame %d: the window is color %d (%d %d %d) after the codec, and %d as captured", o.frames, got, p[2], p[1], p[0], want)
 			}
 		}
-		back.PTS = time.Duration(o.frames+1) * time.Millisecond
-		o.add(t, back, got)
+		// The encoder takes its time over its first frame, and the
+		// frames of that time are not captured: a color may be left
+		// out there.
+		if o.frames > 0 && got != o.last {
+			o.changes++
+		}
+		o.last = got
+		o.frames++
 	}
 	t.Logf("encoder %q, hardware %v: %d frames of %dx%d from the buffers of the system, %d changes of color, %d kbit/s, %v a frame to encode (the longest %v)",
 		enc.Name(), enc.Hardware(), o.frames, d.PixelWidth, d.PixelHeight, o.changes, bytes*8/3/1000, (encode / time.Duration(max(o.frames, 1))).Round(100*time.Microsecond), longest.Round(100*time.Microsecond))
