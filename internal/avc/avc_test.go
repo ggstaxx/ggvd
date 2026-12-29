@@ -2,6 +2,7 @@ package avc
 
 import (
 	"errors"
+	"math/bits"
 	"os"
 	"testing"
 
@@ -283,6 +284,87 @@ func TestGapInFrameNumbers(t *testing.T) {
 	}
 	if step(1, 0) {
 		t.Error("a gap where the frame number wraps")
+	}
+}
+
+// sized is a baseline parameter set of so many macroblocks, of which so
+// many pairs of pixels are cropped at the right and at the bottom.
+func sized(widthMbs, heightMbs, cropRight, cropBottom uint32) []byte {
+	var b []byte
+	n := 0
+	bit := func(v uint32) {
+		if n%8 == 0 {
+			b = append(b, 0)
+		}
+		b[n/8] |= byte(v&1) << (7 - n%8)
+		n++
+	}
+	ue := func(v uint32) {
+		size := bits.Len32(v + 1)
+		for range size - 1 {
+			bit(0)
+		}
+		for i := size - 1; i >= 0; i-- {
+			bit((v + 1) >> i)
+		}
+	}
+	ue(0) // the ID
+	ue(0) // frame numbers of 4 bits
+	ue(2) // the order is that of decoding
+	ue(1) // one reference picture
+	bit(0)
+	ue(widthMbs - 1)
+	ue(heightMbs - 1)
+	bit(1) // frames only
+	bit(1)
+	bit(1) // cropped
+	ue(0)
+	ue(cropRight)
+	ue(0)
+	ue(cropBottom)
+	bit(0) // no usability information
+	bit(1)
+	unit := []byte{0x67, 66, 0xc0, 62}
+	for _, v := range b {
+		if k := len(unit); v <= 3 && unit[k-1] == 0 && unit[k-2] == 0 {
+			unit = append(unit, 3)
+		}
+		unit = append(unit, v)
+	}
+	return unit
+}
+
+func TestSizes(t *testing.T) {
+	for _, tc := range []struct {
+		mbs, crop [2]uint32
+		w, h      int
+		fits      bool // in 3840x2160
+	}{
+		{[2]uint32{120, 68}, [2]uint32{0, 4}, 1920, 1080, true},
+		{[2]uint32{240, 135}, [2]uint32{0, 0}, 3840, 2160, true},
+		{[2]uint32{320, 180}, [2]uint32{0, 0}, 5120, 2880, false},
+		{[2]uint32{512, 512}, [2]uint32{0, 0}, 8192, 8192, false},
+		// Shown small, but not decoded so.
+		{[2]uint32{512, 512}, [2]uint32{4088, 4088}, 16, 16, false},
+		{[2]uint32{241, 135}, [2]uint32{8, 0}, 3840, 2160, false},
+	} {
+		s, err := ParseSPS(sized(tc.mbs[0], tc.mbs[1], tc.crop[0], tc.crop[1]))
+		if err != nil {
+			t.Errorf("%v: %v", tc.mbs, err)
+			continue
+		}
+		if s.Width() != tc.w || s.Height() != tc.h || s.Fits(3840, 2160) != tc.fits {
+			t.Errorf("%v cropped by %v: %dx%d, fits %v", tc.mbs, tc.crop, s.Width(), s.Height(), s.Fits(3840, 2160))
+		}
+	}
+	for _, mbs := range [][2]uint32{{513, 1}, {1, 513}} {
+		if _, err := ParseSPS(sized(mbs[0], mbs[1], 0, 0)); err == nil {
+			t.Errorf("%v macroblocks are taken", mbs)
+		}
+	}
+	// 1080 is not a whole number of macroblocks.
+	if s, err := ParseSPS(sized(120, 68, 0, 4)); err != nil || !s.Fits(1920, 1080) {
+		t.Errorf("1920x1080 does not fit itself: %v", err)
 	}
 }
 

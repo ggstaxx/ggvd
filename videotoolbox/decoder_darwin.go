@@ -127,8 +127,8 @@ func (d *Decoder) configure() error {
 		return nil
 	}
 	s := d.parsed
-	if s.Width() <= 0 || s.Height() <= 0 || s.Width() > d.o.MaxWidth || s.Height() > d.o.MaxHeight {
-		return fmt.Errorf("videotoolbox: %w: pictures of %dx%d", ggvd.ErrUnsupported, s.Width(), s.Height())
+	if s.Width() <= 0 || s.Height() <= 0 || !s.Fits(d.o.MaxWidth, d.o.MaxHeight) {
+		return fmt.Errorf("videotoolbox: %w: pictures of %dx%d in %dx%d", ggvd.ErrUnsupported, s.Width(), s.Height(), 16*s.WidthMbs, 16*s.HeightMbs)
 	}
 	sets := [2]unsafe.Pointer{unsafe.Pointer(&d.newSPS[0]), unsafe.Pointer(&d.newPPS[0])}
 	sizes := [2]int{len(d.newSPS), len(d.newPPS)}

@@ -207,8 +207,8 @@ func (d *Decoder) configure(s *avc.SPS) error {
 	if !ok {
 		return fmt.Errorf("vaapi: %w: H.264 profile %d", ggvd.ErrUnsupported, s.ProfileIDC)
 	}
-	if s.Width() > d.o.MaxWidth || s.Height() > d.o.MaxHeight {
-		return fmt.Errorf("vaapi: %w: pictures of %dx%d", ggvd.ErrUnsupported, s.Width(), s.Height())
+	if !s.Fits(d.o.MaxWidth, d.o.MaxHeight) {
+		return fmt.Errorf("vaapi: %w: pictures of %dx%d in %dx%d", ggvd.ErrUnsupported, s.Width(), s.Height(), 16*s.WidthMbs, 16*s.HeightMbs)
 	}
 	if d.sps != nil && d.profile == profile && d.sps.WidthMbs == s.WidthMbs && d.sps.HeightMbs == s.HeightMbs {
 		d.sps = s
