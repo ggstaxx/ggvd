@@ -2,8 +2,9 @@ package avc
 
 import "fmt"
 
-// The most macroblocks a picture may be wide or high here: 4096 pixels.
-const maxMbs = 256
+// The most macroblocks a picture may be wide or high here: 8192 pixels
+// (H.264 level 6.2, covering 5K/6K Retina and 8K displays).
+const maxMbs = 512
 
 // ScalingLists are the lists a decoder scales coefficients by, in raster
 // order.

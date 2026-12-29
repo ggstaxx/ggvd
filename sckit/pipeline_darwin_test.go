@@ -17,11 +17,7 @@ import (
 // picture has the color the window had in the frame.
 func TestEncodeWhatIsCaptured(t *testing.T) {
 	w := startFixture(t)
-	displays, err := Displays()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d := displays[0]
+	d := displayOf(t, w.Window)
 	if d.PixelWidth%2 != 0 || d.PixelHeight%2 != 0 {
 		t.Skipf("a display of %dx%d", d.PixelWidth, d.PixelHeight)
 	}
@@ -34,7 +30,7 @@ func TestEncodeWhatIsCaptured(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer enc.Close()
-	dec, err := videotoolbox.NewDecoder(videotoolbox.DecoderOptions{})
+	dec, err := videotoolbox.NewDecoder(videotoolbox.DecoderOptions{MaxWidth: d.PixelWidth, MaxHeight: d.PixelHeight})
 	if err != nil {
 		t.Fatal(err)
 	}
