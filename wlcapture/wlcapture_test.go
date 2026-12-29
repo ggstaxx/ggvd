@@ -29,6 +29,13 @@ var headless string
 func TestMain(m *testing.M) {
 	code := func() int {
 		if os.Getenv("GGVD_TEST_OUTPUT") == "" && os.Getenv("GGVD_TEST_HYPRLAND") == "1" {
+			// One test at a time changes the outputs: see wltest.Lock.
+			unlock, err := wltest.Lock()
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+			defer unlock()
 			name := fmt.Sprintf("ggvd-test-%d", os.Getpid())
 			if out, err := exec.Command("hyprctl", "output", "create", "headless", name).CombinedOutput(); err != nil {
 				fmt.Fprintf(os.Stderr, "hyprctl output create: %v: %s\n", err, out)

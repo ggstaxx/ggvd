@@ -203,7 +203,13 @@ func startRealPortal(t *testing.T) *realPortal {
 		t.Fatalf("nothing took the name %s", name)
 	}
 
-	// The output, before the backend looks for outputs.
+	// The output, before the backend looks for outputs. One test at a
+	// time changes the outputs: see wltest.Lock.
+	unlock, err := wltest.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(unlock)
 	if out, err := exec.Command("hyprctl", "output", "create", "headless", p.output).CombinedOutput(); err != nil {
 		t.Skipf("hyprctl output create: %v: %s", err, out)
 	}
