@@ -77,6 +77,7 @@
           # leaves out of its own list.
           subPackages = [
             "."
+            "auto"
             "ggvdtest"
             "h264"
             "openh264"
