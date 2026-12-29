@@ -365,14 +365,88 @@ stream against the I420 pictures the encoder was given, frame by frame.
 
 OpenH264 decodes Constrained Baseline, Main and High without interlace,
 which is what calls send, in 2.8 ms for a 1080p frame (run). It is the
-decoder everywhere to begin with.
+decoder where the GPU has none, and for what the GPU decoder refuses.
 
-Hardware decoding on Linux (VA-API, or Vulkan Video, which Mesa's Intel
-driver does have for decoding) needs the slice headers parsed and the
-reference pictures kept by the caller. That is a known amount of Go, and
-comes after the rest: software decoding of one 1080p stream costs a tenth
-of one core. VideoToolbox (`VTDecompressionSession`) and Media Foundation
-take whole access units and need no parsing.
+VideoToolbox (`VTDecompressionSession`) and Media Foundation take whole
+access units and need no parsing (not written).
+
+### On the GPU, with VA-API (run)
+
+A call with several people decodes several streams, and that is where
+the processor goes. VA-API decodes slices, and leaves the rest of H.264
+to the caller: the driver is told, for each picture, what the parameter
+sets and the slice header say, which pictures are references, and in
+what order the slice numbers them. So `vaapi.Decoder` has a parser,
+`internal/avc`:
+
+- sequence and picture parameter sets, with scaling lists and the
+  colour description of the VUI;
+- slice headers, up to the first bit of slice data, which the driver
+  wants counted;
+- the picture order count, in its three kinds;
+- the reference pictures: the sliding window, the memory management
+  commands, long-term pictures, and the list of a P slice with its
+  reordering.
+
+What it does not decode it refuses, with an error that wraps
+`ggvd.ErrUnsupported`: B slices, fields and interlace, slice groups, SP
+and SI slices, and anything but 4:2:0 with 8 bits. (Slices out of
+order are taken as a loss.) Encoders for calls (OpenH264, the hardware encoders, x264 with
+`tune zerolatency`) send none of those. `auto.NewDecoder` then goes on
+with OpenH264, from the next key frame, which it asks for.
+
+The stream comes from other people, so the parser takes it as hostile.
+Every number it reads has a bound, a read past the end is an error, no
+size in the stream is allocated before it is checked, and the pictures
+are no larger than `DecoderOptions.MaxWidth` and `MaxHeight`, since each
+one is that much GPU memory seventeen times. A fuzz test walks streams
+through the parser and the reference keeping (ten million inputs, none
+failed). The slice data itself goes to the driver unread: what a driver
+does with bad macroblocks is the driver's. The test that damages a
+stream four hundred ways went through Intel's without a crash, and the
+decoder decoded a whole stream after it.
+
+A packet lost shows as a gap in the frame numbers or as a reference
+that is not there, and so does a stream joined in the middle: Decode
+then returns `ggvd.ErrKeyFrameNeeded` until a key frame comes, as the
+OpenH264 decoder does. A picture whose first slice is missing is lost
+too. One whose later slices are missing cannot be told from a whole one
+without reading macroblocks, so what receives the packets is to drop a
+frame that it has not all of.
+
+Decoding is exact in H.264, so the test is strict: streams of x264
+(Constrained Baseline; High with CABAC, the 8x8 transform, weighted
+prediction, three references reordered, and scaling lists; three slices
+a picture; a picture cropped to 130x98) come out the same as from
+OpenH264 to the last sample, in every plane.
+
+The frames are NV12 in CPU memory, copied from the surface, or with
+`DecoderOptions.DMABuf` a DMA-BUF of red, green and blue that the video
+processor of the GPU makes, which `videoview.Video.Take` draws as it is
+(with ggfx's Vulkan driver; `videoview.DrawsDMABuf` says). Intel gives
+it with the linear modifier. The decoder lends twelve such frames at a
+time, and they outlive it.
+
+1280x720 at 30 frames a second, 2.5 Mbit/s, each stream on a decoder
+and a goroutine of its own, packets given at their rate for ten seconds
+(`internal/cmd/benchdec`). The processor is that of the whole process:
+
+| Decoder | Streams | A packet, median | 95% | Processor, of one core |
+|---|---|---|---|---|
+| `vaapi` | 1 | 1.8 ms | 2.1 ms | 4% |
+| | 4 | 1.2 ms | 1.9 ms | 11% |
+| | 9 | 1.2 ms | 1.9 ms | 22% |
+| `vaapi`, DMA-BUF | 1 | 1.7 ms | 2.0 ms | 2.5% |
+| | 4 | 1.4 ms | 1.8 ms | 6% |
+| | 9 | 1.3 ms | 1.5 ms | 9% |
+| `openh264` | 1 | 8.0 ms | 13.0 ms | 24% |
+| | 4 | 4.1 ms | 8.6 ms | 57% |
+| | 9 | 3.5 ms | 5.4 ms | 106% |
+
+No packet of the GPU was done a frame late; three of OpenH264's 2700
+were, with nine streams. The load on the GPU itself was not measured.
+A single stream costs more a picture than nine because the processor
+sleeps between its packets and runs slowly when it wakes.
 
 ## The interfaces
 
@@ -435,7 +509,12 @@ Run on the machine above, and on nothing else:
 - `openh264`: encode, decode, bitrate change, forced key frames, loss.
 - `vaapi`: the three profiles and a size that is cropped, each decoded
   by OpenH264 and compared with what went in; bitrate change; key
-  frames forced and by interval. On Intel's iHD driver alone.
+  frames forced and by interval. Its decoder: streams of x264 compared
+  sample by sample with what OpenH264 decodes, its own encoder's
+  streams, loss, a start in the middle, damage, frames in GPU memory
+  (read back by encoding them again). On Intel's iHD driver alone.
+- `internal/avc`: the headers of those streams against what ffmpeg's
+  trace_headers reads, and a fuzz test.
 - `wlcapture`: an output, on a headless output of Hyprland that the
   tests make and take away, with pictures they draw. The user's screens
   were not captured.
@@ -447,7 +526,9 @@ Run on the machine above, and on nothing else:
   the viewer example running on a headless output that was then
   captured, which showed the decoded pictures, 30 a second. Frames
   drawn from GPU memory were run the same way, by hand, and have unit
-  tests only for who releases them.
+  tests only for who releases them. The last such run had every step
+  on the GPU: captured to a DMA-BUF, encoded and decoded by VA-API, and
+  the decoded DMA-BUF drawn.
 - The measurements in this document.
 
 Not run: anything on macOS or Windows, where the packages are only
@@ -458,6 +539,6 @@ with 2.7.0 of nixpkgs; 2.4 decodes High profile one frame late, since
 asking it for each picture at once, as the others are asked, makes it
 fail at the fourth); the real portal and its dialog,
 of which each part was run against a stand-in (see Capture). Not
-written: DMA-BUFs from the portal, hardware decoding,
-the macOS and Windows backends. What this document says about those is a plan or a reading of
+written: DMA-BUFs from the portal, B frames and interlace in the GPU
+decoder, the macOS and Windows backends. What this document says about those is a plan or a reading of
 documentation, and the sections say which.
