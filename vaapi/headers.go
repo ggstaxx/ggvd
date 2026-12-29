@@ -135,12 +135,15 @@ func levelFor(width, height, frameRate int) uint32 {
 		{50, 589824, 22080},
 		{51, 983040, 36864},
 		{52, 2073600, 36864},
+		{60, 4177920, 139264},
+		{61, 8355840, 139264},
+		{62, 16711680, 139264},
 	} {
 		if rate <= l.rate && mbs <= l.mbs {
 			return l.level
 		}
 	}
-	return 52
+	return 62
 }
 
 // sps is the sequence parameter set, as a NAL unit.
