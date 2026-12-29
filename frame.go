@@ -36,7 +36,8 @@ type DMABuf struct {
 }
 
 // Frame is one picture. Its pixels are in Planes, in CPU memory, or in
-// DMABuf, in GPU memory, and a frame may have both.
+// DMABuf or CVPixelBuffer, in memory that the GPU shares, and a frame may
+// have several of them.
 //
 // A frame belongs to whoever made it, and is lent: Release gives it back.
 // Until then the frame and its memory stay as they are. What takes a
@@ -50,6 +51,11 @@ type Frame struct {
 	Planes [3]Plane
 	// DMABuf is the frame in GPU memory, or nil.
 	DMABuf *DMABuf
+	// CVPixelBuffer is the frame as macOS holds it, a CVPixelBufferRef,
+	// or zero. What macOS captures and decodes comes in one, and its
+	// encoder takes one without a copy. It is the whole buffer: a frame
+	// that is a part of a buffer has none.
+	CVPixelBuffer uintptr
 	// Color is how a luma and chroma frame is to be read.
 	Color Color
 	// PTS is when the frame is to be shown, or was captured, counted from
@@ -108,7 +114,8 @@ func (f *Frame) Release() {
 func (f *Frame) InMemory() bool { return f.Planes[0].Data != nil }
 
 // Check returns an error unless the frame has a size, a format, and
-// planes in CPU memory large enough for them, or a DMABuf.
+// planes in CPU memory large enough for them, or a DMABuf or a
+// CVPixelBuffer.
 func (f *Frame) Check() error {
 	if f == nil {
 		return errors.New("ggvd: nil frame")
@@ -117,7 +124,7 @@ func (f *Frame) Check() error {
 		return fmt.Errorf("ggvd: frame of %dx%d", f.Width, f.Height)
 	}
 	if !f.InMemory() {
-		if f.DMABuf == nil || len(f.DMABuf.Planes) == 0 {
+		if f.CVPixelBuffer == 0 && (f.DMABuf == nil || len(f.DMABuf.Planes) == 0) {
 			return errors.New("ggvd: frame without pixels")
 		}
 		return nil
