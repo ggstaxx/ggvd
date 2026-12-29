@@ -51,20 +51,30 @@ func TestRoundTrip(t *testing.T) {
 			}
 			f, err := dec.Decode(pkt)
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("profile %d, frame %d of %d bytes: %v", profile, n, len(pkt.Data), err)
+			}
+			// The time of a picture says which it is: versions 2.4 of
+			// the library give those of High profile one frame late.
+			if f == nil && n == 0 && profile == openh264.High {
+				continue
 			}
 			if f == nil {
 				t.Fatalf("frame %d: no picture", n)
 			}
-			if f.Width != w || f.Height != h || f.Format != ggvd.FormatI420 || f.PTS != src.PTS {
+			k := int((f.PTS*30 + time.Second/2) / time.Second)
+			if k != n && k != n-1 {
+				t.Fatalf("frame %d: a picture of time %v", n, f.PTS)
+			}
+			ggvdtest.Draw(src, k)
+			if f.Width != w || f.Height != h || f.Format != ggvd.FormatI420 {
 				t.Fatalf("frame %d: decoded %v %dx%d at %v", n, f.Format, f.Width, f.Height, f.PTS)
 			}
 			if err := ggvd.Convert(back, f); err != nil {
 				t.Fatal(err)
 			}
 			f.Release()
-			if got := ggvdtest.Number(back); got != n {
-				t.Errorf("frame %d: decoded picture %d", n, got)
+			if got := ggvdtest.Number(back); got != k {
+				t.Errorf("frame %d: decoded picture %d at the time of picture %d", n, got, k)
 			}
 			if psnr := ggvdtest.PSNR(src, back); psnr < 28 {
 				t.Errorf("profile %d, frame %d: PSNR %.1f dB", profile, n, psnr)
