@@ -18,6 +18,7 @@ import (
 	"github.com/ggstaxx/ggvd"
 	"github.com/ggstaxx/ggvd/ggvdtest"
 	"github.com/ggstaxx/ggvd/internal/wltest"
+	"github.com/ggstaxx/ggvd/vaapi"
 )
 
 // realPortal is the real xdg-desktop-portal and its Hyprland backend,
@@ -394,6 +395,7 @@ func portalOfHyprland(t *testing.T, p *realPortal, gpu bool) {
 		if len(pictures) < 30 {
 			t.Errorf("%d pictures in 60 frames while one frame was kept", len(pictures))
 		}
+		encodeFromGPU(t, ctx, src, screen.Width, screen.Height)
 	}
 
 	// Close ends a read that waits, and what comes after.
@@ -447,5 +449,64 @@ func portalOfHyprland(t *testing.T, p *realPortal, gpu bool) {
 	}
 	if n := p.picked(t) - before; n != 2 {
 		t.Errorf("the picker ran %d times in all, want 2", n)
+	}
+}
+
+// encodeFromGPU gives frames of the portal to the encoder of the GPU
+// without their pixels in CPU memory, so that it can only take the
+// DMA-BUFs as they are, and holds what it coded to what was drawn. It is
+// what a screen share does.
+func encodeFromGPU(t *testing.T, ctx context.Context, src *Source, w, h int) {
+	enc, err := vaapi.NewEncoder(ggvd.EncoderConfig{Width: w, Height: h, Bitrate: 6_000_000}, vaapi.EncoderOptions{Profile: vaapi.High})
+	if errors.Is(err, ggvd.ErrUnavailable) {
+		t.Logf("no encoder on the GPU to give the frames to: %v", err)
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer enc.Close()
+	dec, err := vaapi.NewDecoder(vaapi.DecoderOptions{})
+	if err != nil {
+		t.Logf("no decoder to read the stream with: %v", err)
+		return
+	}
+	defer dec.Close()
+	want, back := ggvd.NewFrame(ggvd.FormatBGRX, w, h), ggvd.NewFrame(ggvd.FormatBGRX, w, h)
+	last, sum, worst := -1, 0.0, math.Inf(1)
+	const frames = 40
+	for i := range frames {
+		c, stop := context.WithTimeout(ctx, 10*time.Second)
+		f, err := src.ReadFrame(c)
+		stop()
+		if err != nil {
+			t.Fatalf("frame %d: %v", i, err)
+		}
+		pkt, err := enc.Encode(&ggvd.Frame{Format: f.Format, Width: f.Width, Height: f.Height, PTS: f.PTS, DMABuf: f.DMABuf})
+		f.Release()
+		if err != nil {
+			t.Fatalf("frame %d: %v", i, err)
+		}
+		out, err := dec.Decode(pkt)
+		if err != nil || out == nil {
+			t.Fatalf("frame %d: %v, %v", i, out, err)
+		}
+		err = ggvd.Convert(back, out)
+		out.Release()
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := ggvdtest.Number(back)
+		if n < last {
+			t.Fatalf("picture %d after picture %d", n, last)
+		}
+		last = n
+		ggvdtest.Draw(want, n)
+		db := ggvdtest.PSNR(want, back)
+		sum, worst = sum+db, min(worst, db)
+	}
+	t.Logf("encoded from GPU memory: %.1f dB from what was drawn, the worst %.1f dB", sum/frames, worst)
+	if sum/frames < 32 || worst < 28 {
+		t.Errorf("the pictures coded from GPU memory are %.1f dB from what was drawn, and the worst %.1f dB", sum/frames, worst)
 	}
 }
