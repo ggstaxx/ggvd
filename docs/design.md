@@ -72,6 +72,19 @@ run it on a headless output without a person. Run: Hyprland 0.57.2 lists
 `ext_image_copy_capture_manager_v1`, the output and toplevel source
 managers, and `zwlr_screencopy_manager_v1`. GNOME and KDE do not have it.
 
+Package `wlcapture` is this one, and is what runs today. It captures
+into shared memory buffers, up to four of them so that a frame can be
+held while the next is taken, and asks for the whole picture each time.
+Run on Hyprland: a headless output with a surface of known pictures is
+captured to the pixel, and at 30 pictures a second none is torn. Two
+things about Hyprland showed: a capture of a still screen waits for the
+next change, which is what `ReadFrame` wants, and a new surface is faded
+in over most of a second, so the first frames of a capture are not yet
+the picture. Capturing a window is written and was not run. DMA-BUF
+buffers, which would spare the copy, are not written.
+
+The portal backend is not written yet.
+
 An application that wants the user's consent and every desktop takes the
 portal. One that draws its own picker on a compositor that allows it, or
 a test, takes the Wayland protocol.
@@ -124,8 +137,50 @@ Intel's iHD driver 26.3.5, `vainfo` lists `VAEntrypointEncSlice` and
 `VAEntrypointEncSliceLP` for Constrained Baseline, Main and High, and
 ffmpeg and go.264 both encode 1080p through it at about 5 ms a frame.
 The system this ran on does not install the driver: it was taken from
-nixpkgs and named with `LIBVA_DRIVERS_PATH`, which the dev shell of this
-repository does too. AMD (Mesa's radeonsi) was not run.
+nixpkgs and named with `LIBVA_DRIVERS_PATH`, as `nix develop .#intel`
+does. AMD (Mesa's radeonsi) was not run.
+
+Package `vaapi` is that encoder. What it does, and why:
+
+- It takes the entry point that holds a bitrate. On this machine the low
+  power one offers a fixed quantiser alone, because the firmware it
+  needs (HuC) is not loaded, so the full one (`EncSlice`) is used, with
+  constant bitrate and a buffer of one second.
+- It writes the sequence and picture parameter sets itself and hands
+  them to the driver as packed headers, so that the stream says what
+  ggvd means: BT.709 in video range, one reference and no reordering
+  (`max_num_reorder_frames` 0, which lets a decoder show each picture at
+  once), picture order type 2. The slice headers are the driver's.
+- One reference picture, two surfaces that take turns, no B-frames. A
+  key frame is an IDR picture with the parameter sets before it.
+- A new bitrate goes to the driver with the next frame, as sequence,
+  rate control and buffer parameters.
+- The frame is copied into the input surface as NV12. Taking the
+  compositor's DMA-BUF through the video processor instead, without a
+  copy, is not written.
+
+Run, 1920x1080, High profile, the pictures of ggvdtest unless noted:
+
+| Setting | A frame takes (median / 95%) | CPU a frame | Bits | PSNR |
+|---|---|---|---|---|
+| 30 fps, 4 Mbit/s | 5.9 / 7.1 ms | 11.7 ms | 3908 kbit/s | 47.2 dB |
+| the same, Constrained Baseline | 5.9 / 7.3 ms | 11.7 ms | 3909 kbit/s | 44.5 dB |
+| 30 fps, 1.6 Mbit/s | 5.9 / 6.3 ms | 11.7 ms | 1563 kbit/s | 32.1 dB |
+| 60 fps, 6 Mbit/s | 5.9 / 7.1 ms | 11.8 ms | 5856 kbit/s | |
+| ffmpeg's testsrc2, I420 in, 4 Mbit/s | 4.7 / 5.0 ms | 1.9 ms | 4287 kbit/s | 41.0 dB |
+| 1280x720, 2.5 Mbit/s | 3.5 / 4.0 ms | 5.9 ms | 2445 kbit/s | |
+
+Most of the processor time is the conversion from BGRX to NV12 into the
+surface, which runs on several threads: fed I420 it is 1.9 ms. The
+bitrate is held closely: 1,999,998 bits a second for 2,000,000 asked
+over three seconds, and 500,034 after `SetBitrate(500000)`. On testsrc2
+ffmpeg's own `h264_vaapi` gives 41.0 dB at 4289 kbit/s, the same, and
+x264 veryfast 40.8 dB at 4096. ffmpeg and OpenH264 decode the streams;
+ffprobe reads High, level 4.0, no reordering, BT.709 in video range.
+
+At a low bitrate the hardware is no better than x264's fast presets on
+a screen that scrolls (32 dB at 1.6 Mbit/s, where OpenH264's screen mode
+gives 42.6 dB): it does not look for what scrolled.
 
 **Vulkan Video** would give one encoder for every vendor, and share a
 device with ggfx. But Mesa's Intel driver has no encode: run, ffmpeg's
@@ -159,9 +214,9 @@ noted:
 
 | Setting | A frame takes (median / 95%) | CPU a frame | Bits | PSNR |
 |---|---|---|---|---|
-| camera mode, 4 threads | 13.3 / 18.5 ms | 38 ms | 3895 kbit/s | 36.5 dB |
-| screen mode, 4 threads | 34.7 / 39.8 ms | 60 ms | 1633 kbit/s | 36.5 dB |
-| screen mode, High profile | 35.1 / 40.5 ms | 61 ms | 1372 kbit/s | 36.5 dB |
+| camera mode, 4 threads | 13.3 / 18.5 ms | 38 ms | 3895 kbit/s | 42.3 dB |
+| screen mode, 4 threads | 34.7 / 39.8 ms | 60 ms | 1633 kbit/s | 42.6 dB |
+| screen mode, High profile | 35.1 / 40.5 ms | 61 ms | 1372 kbit/s | 42.7 dB |
 | camera mode, 60 fps | 12.8 / 16.1 ms | 37 ms | 5854 kbit/s | |
 | camera mode, ffmpeg's testsrc2, I420 in | 8.6 / 10.8 ms | 17 ms | 3986 kbit/s | |
 | 1280x720, screen mode, 1 thread | 23.0 / 25.2 ms | 27 ms | 628 kbit/s | |
@@ -172,6 +227,19 @@ The times include converting the frame from BGRX to I420 (1.7 ms at
 well under half the bits, but takes longer than a frame lasts at 1080p
 on this processor; so the encoder uses it up to 720p at 30 frames a
 second and camera mode above. The decoder takes 2.8 ms for a 1080p frame.
+
+One limit was found, and it matters for a screen. After a few frames
+that cost far more than the bitrate gives, OpenH264 pays the debt back
+with frames far smaller than it may send: run, 1080p at 6 Mbit/s, six
+costly frames at the start were followed by about 130 frames of 4 kB
+where 25 kB was the budget, at 26 dB where the same pictures otherwise
+give 43 dB. That is what a desktop that appears, or a window brought to
+the front, does. Its settings for the largest quantiser, the largest
+bitrate, background detection, adaptive quantisation and scene change
+detection do not change it; a key frame forced after the burst brings
+the picture back in about 30 frames. The VA-API encoder does not do
+this. An application on the software encoder can force a key frame when
+it knows the whole screen changed.
 
 **libx264** is faster and better (below), and GPL, which an MIT library
 cannot ask its users to accept. It serves here as the yardstick.
@@ -211,10 +279,15 @@ same pictures of ggvdtest:
 
 | Preset | Time a frame, 4 threads | Bits | PSNR |
 |---|---|---|---|
-| ultrafast | 2.4 ms | 1405 kbit/s | 27.6 dB |
-| ultrafast | 2.5 ms | 3136 kbit/s | 38.1 dB |
-| superfast | 3.5 ms | 3060 kbit/s | 38.3 dB |
-| veryfast | 5.5 ms | 2550 kbit/s | 41.6 dB |
+| ultrafast | 2.3 ms | 1409 kbit/s | 27.6 dB |
+| ultrafast | 2.3 ms | 3137 kbit/s | 38.3 dB |
+| superfast | 3.3 ms | 1363 kbit/s | 28.6 dB |
+| superfast | 3.7 ms | 3049 kbit/s | 38.2 dB |
+| veryfast | 4.3 ms | 1314 kbit/s | 31.4 dB |
+| veryfast | 5.1 ms | 2551 kbit/s | 41.9 dB |
+
+PSNR in the tables of this document is ffmpeg's, over luma and chroma, of the decoded
+stream against the I420 pictures the encoder was given, frame by frame.
 
 ## Decoding
 
@@ -245,9 +318,14 @@ In the root package, and nothing there depends on a system:
 - `Packet`: one access unit in Annex B form with its time, which is what
   pion's H.264 payloader and others take.
 
-Each backend is a package: `openh264`, and the ones to come. They return
-errors that wrap `ErrUnavailable` when the machine lacks what they need,
-so an application tries one after another.
+Each backend is a package: `wlcapture`, `vaapi`, `openh264`, and the ones
+to come. They return errors that wrap `ErrUnavailable` when the machine
+lacks what they need, so an application tries one after another.
+
+Beside them, `h264` walks the NAL units of a packet, which is where an
+RTP payloader starts, and `videoview` is the ggui widget: a `Video` takes
+frames from any goroutine and its views draw the last one, through a
+texture written from CPU memory.
 
 GPU memory is in the interface from the start, though the first paths
 copy: capture gives DMA-BUFs, VA-API takes them, and ggfx shows them
@@ -258,7 +336,29 @@ grow a field for each when those backends are written.
 
 ## What is and is not tested
 
-Run on the machine above: the root package, `openh264` (encode, decode,
-bitrate change, forced key frames, loss), the measurements in this
-document. Everything else in this document is a plan or a reading of
+Run on the machine above, and on nothing else:
+
+- The root package: conversions between the pixel formats, frames,
+  pools.
+- `openh264`: encode, decode, bitrate change, forced key frames, loss.
+- `vaapi`: the three profiles and a size that is cropped, each decoded
+  by OpenH264 and compared with what went in; bitrate change; key
+  frames forced and by interval. On Intel's iHD driver alone.
+- `wlcapture`: an output, on a headless output of Hyprland that the
+  tests make and take away, with pictures they draw. The user's screens
+  were not captured.
+- The whole: that output playing at 30 pictures a second, captured,
+  encoded by each encoder, decoded and checked picture by picture
+  (`wlcapture/pipeline_test.go`).
+- `videoview`: with ggui's probe, which has no GPU; and once by hand,
+  the viewer example running on a headless output that was then
+  captured, which showed the decoded pictures, 30 a second.
+- The measurements in this document.
+
+Not run: anything on macOS or Windows, where the packages are only
+checked to build (`go vet` with GOOS set); AMD and NVIDIA GPUs; GNOME
+and KDE; capturing a window; OpenH264 versions other than 2.7.0, whose
+layouts were read from their headers. Not written: the portal and
+PipeWire, DMA-BUF paths, hardware decoding, the macOS and Windows
+backends. What this document says about those is a plan or a reading of
 documentation, and the sections say which.
