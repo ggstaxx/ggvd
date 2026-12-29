@@ -17,10 +17,15 @@
         ] (system: f nixpkgs.legacyPackages.${system});
 
       # What ggvd opens at run time through purego, by name: the software
-      # codec everywhere, and VA-API on Linux. Nix has no global library
-      # path for those names to resolve in.
+      # codec everywhere, and VA-API and PipeWire on Linux. Nix has no
+      # global library path for those names to resolve in.
       codecLibraries =
-        pkgs: [ pkgs.openh264 ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.libva ];
+        pkgs:
+        [ pkgs.openh264 ]
+        ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+          pkgs.libva
+          pkgs.pipewire
+        ];
 
       # What a ggui window opens the same way, as ggui's flake lists them.
       windowLibraries =
@@ -71,7 +76,7 @@
             ];
           };
 
-          vendorHash = "sha256-htIVrLuvBaOnHYJWGisP4BTcIoa4azZifRXMFJDlLa8=";
+          vendorHash = "sha256-Za2v55RYdEa93I6hnmvBjkbBqKlxVw/2S08KhOEL09U=";
 
           # Every package, with the viewer example, which buildGoModule
           # leaves out of its own list.
@@ -81,6 +86,7 @@
             "ggvdtest"
             "h264"
             "openh264"
+            "portal"
             "vaapi"
             "videoview"
             "wlcapture"
@@ -96,6 +102,13 @@
           env.GGVD_OPENH264_LIBRARY = openh264Library pkgs;
 
           nativeBuildInputs = lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.makeWrapper ];
+
+          # The tests of the portal run a session bus of their own, with
+          # a fake portal on it, and load PipeWire's library.
+          nativeCheckInputs = lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.dbus ];
+          preCheck = lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+            export LD_LIBRARY_PATH=${lib.makeLibraryPath [ pkgs.pipewire ]}
+          '';
 
           # The library itself has no program: what it installs is the
           # viewer example, which needs the libraries above.
