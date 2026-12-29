@@ -147,7 +147,9 @@ others: Hyprland's portal gave four, and a reader that kept one frame
 while it read the next still got every picture. Given to the VA-API
 encoder without their pixels in CPU memory, the frames came out 41.3 dB
 from what was drawn, the worst 36.3 dB: a screen share that copies
-nothing between the compositor and the encoder.
+nothing between the compositor and the encoder. When the output took
+another size while a frame was kept, the kept frame stayed as it was,
+one more frame of the old size came, and then frames of the new size.
 
 How the stream asks matters more than it should. PipeWire has a stream
 offer both kinds of memory, and the two sides settle on the first that
