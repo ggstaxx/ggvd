@@ -139,7 +139,8 @@ func startFixture(t *testing.T) *fixture {
 			t.Fatal(err)
 		}
 		for _, w := range windows {
-			if w.Title == "ggvd-test-window" && w.PID == cmd.Process.Pid {
+			// It is listed before it is shown.
+			if w.Title == "ggvd-test-window" && w.PID == cmd.Process.Pid && w.OnScreen && w.Width > 0 {
 				f.Window = w
 				t.Logf("the window: %+v", w)
 				return f
