@@ -8,9 +8,10 @@ ggvd is made for calls and screen sharing: a packet for each frame at
 once, no B-frames, a bitrate that changes while the stream runs, and a key
 frame on request. The network is the application's.
 
-ggvd is new, and its API will change. Linux is what was run on a real
-machine; macOS and Windows were run in the virtual machines of GitHub
-alone. See [what runs where](#what-runs-where).
+ggvd is new, and its API will change. Linux is what was made on a real
+machine; macOS and Windows were made in the virtual machines of GitHub,
+and their tests have passed once on a real Mac and a real PC. See
+[what runs where](#what-runs-where).
 
 ```go
 // Linux. On macOS it is sckit.Open, on Windows wgc.Open.
@@ -86,9 +87,12 @@ and the measurements are in [docs/design.md](docs/design.md).
 "Run in a virtual machine" is run by the tests on the machines that
 GitHub gives to them, with real pixels: a window that the tests show,
 captured, encoded, decoded and compared. Those machines have one small
-display, nobody to answer a dialog, and on Windows no GPU. No real Mac
-and no real Windows PC has run any of it: what one has to show, with
-the commands, is in [docs/real-machines.md](docs/real-machines.md).
+display, nobody to answer a dialog, and on Windows no GPU. The tests
+have also passed on one real Mac (Apple silicon, three displays, one of
+them 5K Retina) and one PC with Windows 11, as
+[docs/real-machines.md](docs/real-machines.md) tells, with what is
+still open there: the permission dialog, HDR, the viewer, the numbers
+of the real encoders, and more, each with its command.
 "Never run" is code that builds for the system and was not run on it:
 the widget, and so the viewer, on macOS and Windows. Windows has no
 encoder of the GPU yet, and OpenH264 encodes there.

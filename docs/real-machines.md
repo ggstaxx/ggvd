@@ -5,8 +5,64 @@ run in the virtual machines that GitHub gives to tests: one display of
 1024x768, no HDR, nobody to answer a dialog, on Windows no GPU at all,
 and on the Mac a GPU and a video encoder that belong to the virtual
 machine. What those machines cannot show is listed here, with the
-command for each. Everything else in [design.md](design.md) that is
-marked "run" was run there.
+command for each, after what one person has since run on real ones.
+Everything else in [design.md](design.md) that is marked "run" was run
+in the virtual machines.
+
+## What has been run so far
+
+One person has run the tests on real machines, and said so in
+[pull request 1](https://github.com/ggstaxx/ggvd/pull/1). What follows
+is what that text states, and no more.
+
+- A Mac with Apple silicon and three displays: one of 1080x1920 at each
+  side of a 5K Retina display (2560x1440 points, 5120x2880 pixels, two
+  pixels a point), with Go 1.27.5 and OpenH264 2.6.0.
+  `CGO_ENABLED=0 go test -count=1 ./...` passed in every package
+  (`sckit`, `videotoolbox`, `openh264`, `auto`, `videoview`,
+  `internal/avc`), and so did `go test -race -shuffle=on -count=1 ./...`.
+  Among the tests of `sckit` were the display of 5120x2880 captured,
+  encoded from its buffers and decoded again, and the pointer on the
+  Retina display.
+- A PC with Windows 11 Pro (amd64), with Go 1.27.1 and OpenH264 2.6.0:
+  `go vet ./...`, `CGO_ENABLED=0 go test ./...` and
+  `go test -race -shuffle=on ./...` passed (`wgc`, `openh264`, `auto`,
+  `videoview`), and `examples/viewer` builds.
+
+That run found two faults, which the pull request mends: without a
+display named, `sckit` took the first display that ScreenCaptureKit
+lists, which is not always the main one, and the parser of `internal/avc`
+refused pictures wider than 4096 pixels, so a 5K display could not be
+decoded. A decoder still takes pictures up to 3840x2160 unless it is
+told a larger size (`MaxWidth` and `MaxHeight` in its options, and in
+those of `auto`).
+
+Still open, since the text says nothing of them or nobody has run them:
+
+- The permission dialog of macOS, and what a terminal that was never
+  allowed sees (macOS 1 below).
+- HDR, on either system.
+- The viewer: on Windows it was built, not said to have been run; on
+  macOS nothing is said of it. So whether a window of ggui opens there,
+  and what the picture looks like, is not known.
+- The numbers of the real hardware: how long the encoder of a real Mac
+  takes for a frame, and how it follows the bitrate. The tests passed;
+  what they printed was not sent.
+- An Intel Mac.
+- macOS 12 and 13, where `sckit` takes the scale of a window from the
+  display under its middle (macOS 14 tells it). Which macOS the Mac
+  above has is not said.
+- `TestMainDisplay`, which was written after that run, on a Mac with
+  several displays: it has only run on the one display of the virtual
+  machine.
+- A display that is turned, as the two at the sides are, captured and
+  looked at; a window dragged from one display to another.
+- On Windows: whether the yellow border is gone on Windows 11, display
+  scaling other than 100%, several displays, a real GPU, a window that
+  is minimized, a full screen game.
+- An encoder of the GPU on Windows, which is not written.
+
+## What to run
 
 If you have such a machine and a quarter of an hour, run the commands,
 and send what they print with the answers to the questions. Each command
@@ -53,8 +109,7 @@ export GGVD_TEST_MAC_WINDOW=/tmp/ggvd-window
    Wanted: all pass. The lines to send are those of `TestLists` (each
    display with its size in points and in pixels) and of `TestWindow`
    ("N pixels in a point": 2 on a Retina display, which the runner does
-   not have, so that the frames of a window there were never seen to be
-   cut to the right size). With a second display, drag the test window
+   not have; the test has passed on one, see above). With a second display, drag the test window
    over to it while `TestWindow` runs, once: does the test still pass?
    Since macOS 15 the system also reminds the user every month that the
    program records the screen; say if it does in the middle of a test.
