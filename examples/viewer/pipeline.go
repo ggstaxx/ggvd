@@ -1,0 +1,219 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync/atomic"
+	"time"
+
+	"github.com/ggstaxx/ggvd"
+	"github.com/ggstaxx/ggvd/ggvdtest"
+	"github.com/ggstaxx/ggvd/openh264"
+	"github.com/ggstaxx/ggvd/vaapi"
+	"github.com/ggstaxx/ggvd/videoview"
+	"github.com/ggstaxx/ggvd/wlcapture"
+)
+
+// settings are what a pipeline is made from.
+type settings struct {
+	source        string
+	encoder       string
+	width, height int
+	frameRate     int
+	bitrate       int
+}
+
+// stats are what the last half second cost.
+type stats struct {
+	encoder       string
+	width, height int
+	frames        float64 // a second
+	bits          float64 // a second
+	encode        time.Duration
+	decode        time.Duration
+	keys          int
+}
+
+func (s stats) line() string {
+	if s.width == 0 {
+		return "No frames yet"
+	}
+	if s.encoder == "" {
+		return fmt.Sprintf("%dx%d, %.0f frames a second, not encoded", s.width, s.height, s.frames)
+	}
+	return fmt.Sprintf("%dx%d, %.0f frames a second, %s: %.0f kbit/s, %.1f ms to encode and %.1f ms to decode a frame, %d key frames",
+		s.width, s.height, s.frames, s.encoder, s.bits/1000, s.encode.Seconds()*1000, s.decode.Seconds()*1000, s.keys)
+}
+
+// pipeline moves frames from a source through an encoder and a decoder
+// to a video, on a goroutine of its own.
+type pipeline struct {
+	settings
+	video *videoview.Video
+
+	// What the window asks for, taken up at the next frame.
+	wantBitrate atomic.Int64
+	wantKey     atomic.Bool
+}
+
+func newPipeline(s settings, video *videoview.Video) *pipeline {
+	return &pipeline{settings: s, video: video}
+}
+
+func (p *pipeline) setBitrate(bitsPerSecond int) { p.wantBitrate.Store(int64(bitsPerSecond)) }
+
+func (p *pipeline) forceKey() { p.wantKey.Store(true) }
+
+// open opens the source.
+func (p *pipeline) open() (ggvd.Source, error) {
+	if p.source == pattern {
+		return ggvdtest.NewSource(p.width, p.height, p.frameRate), nil
+	}
+	return wlcapture.Open(wlcapture.Options{Output: p.source, Cursor: true})
+}
+
+// codec makes the encoder asked for, for frames of a size, and a decoder
+// for what it writes. Without an encoder the frames are shown as they
+// are, and note says why.
+func (p *pipeline) codec(width, height int) (enc ggvd.Encoder, dec ggvd.Decoder, name, note string) {
+	if p.encoder == "none" {
+		return nil, nil, "", ""
+	}
+	cfg := ggvd.EncoderConfig{Width: width, Height: height, FrameRate: p.frameRate, Bitrate: p.bitrate}
+	var errs []error
+	if p.encoder == "vaapi" || p.encoder == "auto" {
+		e, err := vaapi.NewEncoder(cfg, vaapi.EncoderOptions{Profile: vaapi.High})
+		if err == nil {
+			enc, name = e, "VA-API"
+		}
+		errs = append(errs, err)
+	}
+	if enc == nil && (p.encoder == "openh264" || p.encoder == "auto") {
+		e, err := openh264.NewEncoder(cfg, openh264.EncoderOptions{})
+		if err == nil {
+			enc, name = e, "OpenH264"
+		}
+		errs = append(errs, err)
+	}
+	if enc == nil {
+		if len(errs) == 0 {
+			errs = append(errs, fmt.Errorf("no encoder called %q", p.encoder))
+		}
+		return nil, nil, "", errors.Join(errs...).Error()
+	}
+	dec, err := openh264.NewDecoder(openh264.DecoderOptions{})
+	if err != nil {
+		enc.Close()
+		return nil, nil, "", err.Error()
+	}
+	return enc, dec, name, ""
+}
+
+// run moves frames until the context ends. It reports the numbers twice
+// a second, and what goes wrong.
+func (p *pipeline) run(ctx context.Context, report func(stats), fail func(string)) {
+	src, err := p.open()
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	defer src.Close()
+
+	var (
+		enc  ggvd.Encoder
+		dec  ggvd.Decoder
+		name string
+		// The size the encoder was made for.
+		width, height int
+	)
+	closeCodec := func() {
+		if enc != nil {
+			enc.Close()
+			dec.Close()
+			enc, dec = nil, nil
+		}
+	}
+	defer closeCodec()
+
+	var st stats
+	var frames, bytes int
+	var encode, decode time.Duration
+	since := time.Now()
+	for {
+		frame, err := src.ReadFrame(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				fail(err.Error())
+			}
+			return
+		}
+		// An encoder is for one size: a window that was resized has
+		// another.
+		w, h := frame.Width&^1, frame.Height&^1
+		if w != width || h != height {
+			closeCodec()
+			var note string
+			enc, dec, name, note = p.codec(w, h)
+			width, height = w, h
+			st.keys = 0
+			if note != "" {
+				fail(note)
+			}
+		}
+		shown := frame
+		if enc != nil {
+			if bps := p.wantBitrate.Swap(0); bps > 0 {
+				enc.SetBitrate(int(bps))
+			}
+			if p.wantKey.Swap(false) {
+				enc.ForceKeyFrame()
+			}
+			// The encoder takes the even part of a frame of odd size.
+			even := *frame
+			even.Width, even.Height = w, h
+			start := time.Now()
+			pkt, err := enc.Encode(&even)
+			encoded := time.Now()
+			if err != nil {
+				frame.Release()
+				fail(err.Error())
+				return
+			}
+			// Here a call would send pkt.Data, and the other side
+			// would decode it.
+			out, err := dec.Decode(pkt)
+			if err != nil {
+				frame.Release()
+				fail(err.Error())
+				return
+			}
+			encode += encoded.Sub(start)
+			decode += time.Since(encoded)
+			bytes += len(pkt.Data)
+			if pkt.Key {
+				st.keys++
+			}
+			frame.Release()
+			shown = out
+		}
+		if shown != nil {
+			if err := p.video.Show(shown); err != nil {
+				fail(err.Error())
+			}
+			shown.Release()
+		}
+		frames++
+		if d := time.Since(since); d >= 500*time.Millisecond {
+			st.encoder, st.width, st.height = name, width, height
+			if enc == nil {
+				st.encoder = ""
+			}
+			st.frames = float64(frames) / d.Seconds()
+			st.bits = float64(8*bytes) / d.Seconds()
+			st.encode, st.decode = encode/time.Duration(frames), decode/time.Duration(frames)
+			report(st)
+			frames, bytes, encode, decode, since = 0, 0, 0, 0, time.Now()
+		}
+	}
+}
