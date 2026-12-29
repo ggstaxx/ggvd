@@ -86,7 +86,9 @@ func (d *decoder) Decode(packet ggvd.Packet) (*ggvd.Frame, error) {
 		if !errors.Is(err, ggvd.ErrUnsupported) {
 			return f, err
 		}
-		soft, softErr := openh264.NewDecoder(openh264.DecoderOptions{})
+		// What a GPU refuses is what a call does not send, a stream
+		// with pictures out of order among it.
+		soft, softErr := openh264.NewDecoder(openh264.DecoderOptions{Reorder: true})
 		if softErr != nil {
 			// Nothing else decodes it either.
 			return nil, errors.Join(err, softErr)

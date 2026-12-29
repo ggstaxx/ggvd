@@ -117,8 +117,9 @@ func TestDecoderFallsBack(t *testing.T) {
 		}
 	}
 	// The last round is decoded by the processor, which holds pictures
-	// back to put B frames in order.
-	if last < len(packets)/2 {
+	// back to put B frames in order, and gives those of the round
+	// before with it: none is lost.
+	if last < len(packets)-2 {
 		t.Errorf("%d pictures of %d in the last round, %d in all", last, len(packets), pictures)
 	}
 }
