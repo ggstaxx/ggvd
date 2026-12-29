@@ -7,6 +7,7 @@ import (
 	"unsafe"
 
 	"github.com/ggstaxx/ggvd"
+	"github.com/ggstaxx/ggvd/h264"
 	"github.com/ggstaxx/ggvd/internal/dl"
 )
 
@@ -14,6 +15,11 @@ import (
 type DecoderOptions struct {
 	// Library is the path of the library to load, as in EncoderOptions.
 	Library string
+	// Reorder says that the stream may have its pictures in another
+	// order than they are shown in, as one with B frames has. Pictures
+	// then come some packets late. Without it the decoder finds out at
+	// the first B slice, and asks for a key frame to go on from.
+	Reorder bool
 }
 
 // Decoder is an OpenH264 decoder. It implements ggvd.Decoder. The frames
@@ -21,7 +27,9 @@ type DecoderOptions struct {
 //
 // A packet gives its own picture, but for a stream of Main or High
 // profile with versions 2.4 of the library: those give the picture of
-// the packet before, so the first packet gives none. The time of a frame
+// the packet before, so the first packet gives none. A stream with B
+// frames, which a call does not send, has its pictures some packets
+// late: see DecoderOptions.Reorder. The time of a frame
 // is that of the packet its picture came in.
 type Decoder struct {
 	lib    *lib
@@ -29,6 +37,15 @@ type Decoder struct {
 	closed bool
 	pool   ggvd.Pool
 	info   []byte
+	// reorder says that the stream has pictures in another order than
+	// they are shown in, as a B slice tells: the library is then left
+	// to hold pictures back as it does.
+	reorder bool
+	// asked says that a picture was asked for early since the last key
+	// frame, and wait that the stream turned out to be out of order
+	// after that: the library has lost its place, and finds it at the
+	// next key frame.
+	asked, wait bool
 }
 
 var _ ggvd.Decoder = (*Decoder)(nil)
@@ -40,7 +57,7 @@ func NewDecoder(o DecoderOptions) (*Decoder, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &Decoder{lib: l, info: make([]byte, bufferInfoSize)}
+	d := &Decoder{lib: l, info: make([]byte, bufferInfoSize), reorder: o.Reorder}
 	if r := dl.Call(l.createDecoder, uintptr(unsafe.Pointer(&d.obj))); int32(r) != 0 || d.obj == nil {
 		return nil, fmt.Errorf("openh264: WelsCreateDecoder failed with %d", int32(r))
 	}
@@ -50,17 +67,25 @@ func NewDecoder(o DecoderOptions) (*Decoder, error) {
 		setOption = decSetOption21
 	}
 	method(d.obj, setOption, decOptionTraceLevel, uintptr(unsafe.Pointer(&quiet)))
+	if err := d.start(); err != nil {
+		dl.Call(l.destroyDecoder, uintptr(d.obj))
+		return nil, err
+	}
+	runtime.SetFinalizer(d, func(d *Decoder) { d.Close() })
+	return d, nil
+}
+
+// start has the library begin a stream.
+func (d *Decoder) start() error {
 	p := make([]byte, decParamSize)
 	// A picture that lacks what it refers to is an error, and not one to
 	// patch over: the caller asks for a key frame.
 	put32(p, dpErrorConceal, errorConcealDisable)
 	put32(p, dpBitstreamType, 0)
 	if r := method(d.obj, decInitialize, uintptr(unsafe.Pointer(&p[0]))); int32(r) != 0 {
-		dl.Call(l.destroyDecoder, uintptr(d.obj))
-		return nil, fmt.Errorf("openh264: the decoder does not start (%d)", int32(r))
+		return fmt.Errorf("openh264: the decoder does not start (%d)", int32(r))
 	}
-	runtime.SetFinalizer(d, func(d *Decoder) { d.Close() })
-	return d, nil
+	return nil
 }
 
 // Decode decodes a packet. See ggvd.Decoder.
@@ -70,6 +95,17 @@ func (d *Decoder) Decode(packet ggvd.Packet) (*ggvd.Frame, error) {
 	}
 	if len(packet.Data) == 0 {
 		return nil, nil
+	}
+	was := d.wait
+	if d.order(packet.Data); d.wait {
+		if !was {
+			// The library begins anew, without the pictures it holds.
+			method(d.obj, decUninitialize)
+			if err := d.start(); err != nil {
+				return nil, err
+			}
+		}
+		return nil, fmt.Errorf("openh264: %w: the stream has pictures out of order", ggvd.ErrKeyFrameNeeded)
 	}
 	var planes [3]unsafe.Pointer
 	clear(d.info)
@@ -82,10 +118,13 @@ func (d *Decoder) Decode(packet ggvd.Packet) (*ggvd.Frame, error) {
 	if state := int32(r); state != 0 {
 		return nil, fmt.Errorf("openh264: %w (decoding state %#x)", ggvd.ErrKeyFrameNeeded, state)
 	}
-	if get32(d.info, biStatus) != 1 && d.lib.flush && !d.lib.late {
+	if get32(d.info, biStatus) != 1 && d.lib.flush && !d.lib.late && !d.reorder {
 		// The library holds a picture back when the stream is of a
 		// profile that may have pictures out of order. A call has none,
-		// so the picture is asked for now.
+		// so the picture is asked for now. A stream that does have them
+		// is left alone: asking in the middle of one loses the pictures
+		// that refer to those not shown yet.
+		d.asked = true
 		clear(d.info)
 		method(d.obj, decFlushFrame, uintptr(unsafe.Pointer(&planes)), uintptr(unsafe.Pointer(&d.info[0])))
 	}
@@ -104,6 +143,56 @@ func (d *Decoder) Decode(packet ggvd.Packet) (*ggvd.Frame, error) {
 	copyRows(f.Planes[1], planes[1], cs, (w+1)/2, ch)
 	copyRows(f.Planes[2], planes[2], cs, (w+1)/2, ch)
 	return f, nil
+}
+
+// order looks at the slices of a packet for whether the stream has
+// pictures out of order, which a B slice says, and for the key frame
+// that a decoder waits for.
+func (d *Decoder) order(data []byte) {
+	for unit := range h264.Units(data) {
+		switch h264.Type(unit) {
+		case h264.IDR:
+			d.asked, d.wait = false, false
+		case h264.Slice:
+			// The header begins with two numbers: the first macroblock
+			// and the type, which is 1 or 6 for a B slice.
+			r := bits{data: unit[1:]}
+			r.ue()
+			if t := r.ue(); t%5 == 1 && !d.reorder {
+				d.reorder = true
+				d.wait = d.asked
+			}
+		}
+	}
+}
+
+// bits reads the bits of the start of a unit, where no byte is one that
+// the stream escapes.
+type bits struct {
+	data []byte
+	at   int
+}
+
+func (b *bits) bit() uint32 {
+	if b.at>>3 >= len(b.data) {
+		return 1
+	}
+	v := uint32(b.data[b.at>>3]>>(7-b.at&7)) & 1
+	b.at++
+	return v
+}
+
+// ue reads a number in the code of H.264 for numbers without a sign.
+func (b *bits) ue() uint32 {
+	zeros := 0
+	for b.bit() == 0 && zeros < 32 {
+		zeros++
+	}
+	v := uint32(0)
+	for range zeros {
+		v = v<<1 | b.bit()
+	}
+	return v + 1<<zeros - 1
 }
 
 // copyRows copies rows of a plane the library holds.
