@@ -38,6 +38,13 @@ type EncoderOptions struct {
 	// more bits than the bitrate allows. Encode then returns a packet
 	// without data.
 	SkipFrames bool
+	// KeepDebt has the encoder never force a key frame by itself. It
+	// does, once in ten seconds at most, when a burst of costly frames
+	// has left the rate control of the library paying back for seconds
+	// with pictures far worse than the bitrate gives. That key frame
+	// forgives the debt, so the stream is above its bitrate for those
+	// seconds.
+	KeepDebt bool
 }
 
 // Encoder is an OpenH264 encoder. It implements ggvd.Encoder.
@@ -50,6 +57,8 @@ type Encoder struct {
 	obj    unsafe.Pointer
 	cfg    ggvd.EncoderConfig
 	closed bool
+	// recovery asks for a key frame after a burst, when it is not nil.
+	recovery *recovery
 
 	// bitrate is a bitrate to change to before the next frame, or zero.
 	bitrate atomic.Int64
@@ -84,6 +93,9 @@ func NewEncoder(cfg ggvd.EncoderConfig, o EncoderOptions) (*Encoder, error) {
 		return nil, err
 	}
 	e := &Encoder{lib: l, cfg: cfg, pic: make([]byte, sourcePictureSize), info: make([]byte, frameInfoSize)}
+	if !o.KeepDebt {
+		e.recovery = &recovery{}
+	}
 	if r := dl.Call(l.createEncoder, uintptr(unsafe.Pointer(&e.obj))); int32(r) != 0 || e.obj == nil {
 		return nil, fmt.Errorf("openh264: WelsCreateSVCEncoder failed with %d", int32(r))
 	}
@@ -245,6 +257,9 @@ func (e *Encoder) Encode(frame *ggvd.Frame) (ggvd.Packet, error) {
 		e.out = append(e.out, unsafe.Slice((*byte)(buf), total)...)
 	}
 	pkt.Data = e.out
+	if e.recovery != nil && e.recovery.note(len(pkt.Data), pkt.Key, e.cfg.Bitrate, e.cfg.FrameRate) {
+		e.key.Store(true)
+	}
 	return pkt, nil
 }
 
