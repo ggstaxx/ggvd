@@ -17,7 +17,7 @@
         ] (system: f nixpkgs.legacyPackages.${system});
 
       # What ggvd opens at run time through purego, by name: the software
-      # codec everywhere, and VA-API and PipeWire on Linux. Nix has no
+      # codec everywhere, and VA-API, PipeWire and GBM on Linux. Nix has no
       # global library path for those names to resolve in.
       codecLibraries =
         pkgs:
@@ -25,6 +25,7 @@
         ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
           pkgs.libva
           pkgs.pipewire
+          pkgs.libgbm
         ];
 
       # What a ggui window opens the same way, as ggui's flake lists them.
