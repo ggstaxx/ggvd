@@ -81,8 +81,18 @@ things about Hyprland showed: a capture of a still screen waits for the
 next change, which is what `ReadFrame` wants, and a new surface is faded
 in over most of a second, so the first frames of a capture are not yet
 the picture. Capturing a window was run once by hand, on the window of
-the viewer example, and has no test. DMA-BUF buffers, which would spare
-the copy, are not written.
+the viewer example, and has no test.
+
+With `Options.DMABuf` the buffers are in GPU memory instead: made with
+libgbm on the device the compositor names, linear, handed over through
+`zwp_linux_dmabuf_v1`, and mapped so that they can be read here too. A
+frame then has both its DMA-BUF and its pixels. Run on Hyprland with
+Intel graphics, where the pixels read back are those drawn. Only linear
+buffers are asked for, which every device can make and read; a
+compositor that takes none, or a system without libgbm, gives frames in
+shared memory as before. Reading mapped GPU memory is quick on
+integrated graphics and can be slow on a card of its own, so the option
+is for a consumer that takes the DMA-BUF.
 
 Package `portal` is the portal backend: the D-Bus side with
 github.com/godbus/dbus, which is pure Go, and libpipewire through purego,
@@ -180,8 +190,14 @@ Package `vaapi` is that encoder. What it does, and why:
   into the NV12 surface that is encoded: BT.709 in video range, as the
   stream says. A device without a video processor, a frame that is
   already YUV, and `ConvertOnCPU` take the conversion of the root
-  package instead. Taking the compositor's DMA-BUF as that surface,
-  without the copy, is not written: it is the same path from there on.
+  package instead.
+- A frame with a DMA-BUF of red, green and blue in one plane is not
+  copied: the buffer becomes a surface (`VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2`),
+  kept for as long as the buffer comes again, and the video processor
+  reads it. Such a frame needs no pixels in CPU memory. A device that
+  refuses the buffer has the frame copied from then on. Run with the
+  buffers of `wlcapture` on one Intel GPU: capture and encoder on two
+  GPUs, and buffers that are not linear, were not run.
 
 Run, 1920x1080, High profile, frames of BGRX with the pictures of
 ggvdtest unless noted:
@@ -201,7 +217,15 @@ where converting on the processor took 35%. The picture the GPU
 converts is 1.2 dB further from the reference, which is the conversion
 of the root package: the two round differently. A wrong matrix or range
 would cost far more, and a test holds the decoded picture to the frame
-that went in. The bitrate is held closely: 1,999,998 bits a second for 2,000,000 asked
+that went in.
+
+From a DMA-BUF of `wlcapture`, the same encoder on a captured 1080p
+output took 4.4 ms a frame where the copied frame took 5.0 ms, and
+about half the processor time (0.8 ms against 1.4 to 1.7 ms, measured
+over the whole process while the test also drew the screen, so
+roughly). The copy was already small beside the encoding.
+
+The bitrate is held closely: 1,999,998 bits a second for 2,000,000 asked
 over three seconds, and 500,034 after `SetBitrate(500000)`. On testsrc2
 ffmpeg's own `h264_vaapi` gives 41.0 dB at 4289 kbit/s, the same, and
 x264 veryfast 40.8 dB at 4096. ffmpeg and OpenH264 decode the streams;
@@ -356,10 +380,12 @@ RTP payloader starts, and `videoview` is the ggui widget: a `Video` takes
 frames from any goroutine and its views draw the last one, through a
 texture written from CPU memory.
 
-GPU memory is in the interface from the start, though the first paths
-copy: capture gives DMA-BUFs, VA-API takes them, and ggfx shows them
-(`NewExternalDMABufImage`), so a frame can go from the compositor to the
-encoder and to the window without touching the processor. On macOS the
+GPU memory is in the interface from the start: capture gives DMA-BUFs,
+VA-API takes them, and ggfx shows them (`NewExternalDMABufImage`), so a
+frame can go from the compositor to the encoder and to the window
+without touching the processor. The first half is written and run,
+`wlcapture` to `vaapi`. The second is not: `videoview` uploads from CPU
+memory, and `portal` takes no DMA-BUFs from PipeWire. On macOS the
 same role is an IOSurface and on Windows a Direct3D texture; `Frame` will
 grow a field for each when those backends are written.
 
@@ -378,7 +404,8 @@ Run on the machine above, and on nothing else:
   were not captured.
 - The whole: that output playing at 30 pictures a second, captured,
   encoded by each encoder, decoded and checked picture by picture
-  (`wlcapture/pipeline_test.go`).
+  (`wlcapture/pipeline_test.go`); and the same with frames in GPU
+  memory alone, which VA-API can only take without a copy.
 - `videoview`: with ggui's probe, which has no GPU; and once by hand,
   the viewer example running on a headless output that was then
   captured, which showed the decoded pictures, 30 a second.
@@ -389,6 +416,6 @@ checked to build (`go vet` with GOOS set); AMD and NVIDIA GPUs; GNOME
 and KDE; OpenH264 versions other than 2.7.0, whose
 layouts were read from their headers; the real portal and its dialog,
 of which each part was run against a stand-in (see Capture). Not
-written: DMA-BUF paths, hardware decoding, the macOS and Windows
-backends. What this document says about those is a plan or a reading of
+written: DMA-BUFs from the portal and to the window, hardware decoding,
+the macOS and Windows backends. What this document says about those is a plan or a reading of
 documentation, and the sections say which.

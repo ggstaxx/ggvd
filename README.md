@@ -81,7 +81,10 @@ and the measurements are in [docs/design.md](docs/design.md).
 
 At 1920x1080 and 30 frames a second on a laptop of 2020 (Intel Core
 i5-1135G7), `vaapi` takes 5 ms a frame and 4% of one core, and
-`openh264` takes 13 ms and more than a whole core. OpenH264 is the fallback, and a good one up to 1280x720.
+`openh264` takes 13 ms and more than a whole core. OpenH264 is the
+fallback, and a good one up to 1280x720. With `wlcapture.Options.DMABuf`
+the captured frames stay in GPU memory and `vaapi` encodes them without
+a copy; that needs libgbm.
 
 `portal` needs xdg-desktop-portal and libpipewire-0.3, which a desktop
 with PipeWire has. `vaapi` needs libva and the driver of the GPU: `intel-media-driver` for
