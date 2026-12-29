@@ -2,6 +2,7 @@ package vaapi_test
 
 import (
 	"errors"
+	"runtime"
 	"testing"
 	"time"
 
@@ -165,7 +166,11 @@ func TestKeyInterval(t *testing.T) {
 }
 
 func TestRefusesOddSize(t *testing.T) {
-	if _, err := vaapi.NewEncoder(ggvd.EncoderConfig{Width: 321, Height: 240}, vaapi.EncoderOptions{}); err == nil || errors.Is(err, ggvd.ErrUnavailable) {
+	_, err := vaapi.NewEncoder(ggvd.EncoderConfig{Width: 321, Height: 240}, vaapi.EncoderOptions{})
+	if runtime.GOOS != "linux" && errors.Is(err, ggvd.ErrUnavailable) {
+		t.Skip(err)
+	}
+	if err == nil || errors.Is(err, ggvd.ErrUnavailable) {
 		t.Fatalf("an odd width gives %v", err)
 	}
 }
