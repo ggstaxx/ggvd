@@ -129,7 +129,7 @@ It encodes a test picture, or an output chosen in its window, decodes it
 again, and shows the result with what it cost.
 
 ```sh
-go run -tags ggfxzig ./examples/viewer -encoder none -output NAME
+go run -tags zzfx ./examples/viewer -encoder none -output NAME
 ```
 
 shows an output as it is captured, drawn from GPU memory without a copy:

@@ -672,7 +672,7 @@ to its source when another frame has taken its place and the GPU is done
 with the image, so the source lends several frames at once, as
 `wlcapture` does with its four buffers. ggfx draws a DMA-BUF with its
 Vulkan driver alone, which a program has when it is built with the tag
-`ggfxzig`; the default driver of ggui is OpenGL, with which the first
+`zzfx`; the default driver of ggui is OpenGL, with which the first
 frame is refused, and that frame and all after it are copied as `Show`
 copies them. `Video.Direct` tells which of the two happens. Run with
 both drivers on this machine, the viewer on one headless output showing
