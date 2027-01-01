@@ -15,6 +15,7 @@ import (
 	"github.com/ggstaxx/ggvd/openh264"
 	"github.com/ggstaxx/ggvd/vaapi"
 	"github.com/ggstaxx/ggvd/videotoolbox"
+	"github.com/ggstaxx/ggvd/vpx"
 )
 
 // NewEncoder makes an encoder on the GPU, through VA-API on Linux and
@@ -49,6 +50,11 @@ type DecoderOptions struct {
 	// decodes, 3840x2160 when they are zero, as the options of vaapi
 	// and videotoolbox say. A larger one goes to the processor.
 	MaxWidth, MaxHeight int
+	// Reorder says that the stream has pictures in another order than
+	// they are shown in, as many files do and calls do not. The
+	// processor decodes it, as the decoders on the GPU here take no such
+	// stream, and no picture is lost in finding that out.
+	Reorder bool
 }
 
 // NewDecoder makes a decoder for a codec: on the GPU, or on the
@@ -62,9 +68,28 @@ type DecoderOptions struct {
 // parameters, as one of another size. A stream that the processor does
 // not decode either is refused with ggvd.ErrUnsupported, once two of
 // its key frames have failed.
+//
+// VP8 and VP9 are decoded on the processor, with libvpx.
+//
+// What it makes is a ggvd.Flusher when it may hold pictures back.
 func NewDecoder(codec ggvd.Codec, o DecoderOptions) (ggvd.Decoder, error) {
-	if codec != ggvd.H264 {
-		return nil, fmt.Errorf("auto: %w: no decoder but for H.264", ggvd.ErrUnavailable)
+	switch codec {
+	case ggvd.H264:
+	case ggvd.VP8, ggvd.VP9:
+		d, err := vpx.NewDecoder(codec, vpx.DecoderOptions{})
+		if err != nil {
+			return nil, err
+		}
+		return d, nil
+	default:
+		return nil, fmt.Errorf("auto: %w: no decoder for %v", ggvd.ErrUnavailable, codec)
+	}
+	if o.Reorder {
+		d, err := openh264.NewDecoder(openh264.DecoderOptions{Reorder: true})
+		if err != nil {
+			return nil, err
+		}
+		return d, nil
 	}
 	hard, err := vaapi.NewDecoder(vaapi.DecoderOptions{DMABuf: o.DMABuf, MaxWidth: o.MaxWidth, MaxHeight: o.MaxHeight})
 	if err == nil {
@@ -161,6 +186,15 @@ func (d *decoder) missing() error {
 		return fmt.Errorf("auto: %w: neither the GPU nor the processor decodes this stream: %w", ggvd.ErrUnsupported, d.why)
 	}
 	return fmt.Errorf("auto: %w", ggvd.ErrKeyFrameNeeded)
+}
+
+// Flush is for the processor's decoder: the one on the GPU holds nothing
+// back.
+func (d *decoder) Flush() (*ggvd.Frame, error) {
+	if f, ok := d.soft.(ggvd.Flusher); ok {
+		return f.Flush()
+	}
+	return nil, nil
 }
 
 func (d *decoder) Close() error {

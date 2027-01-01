@@ -21,7 +21,10 @@
       # global library path for those names to resolve in.
       codecLibraries =
         pkgs:
-        [ pkgs.openh264 ]
+        [
+          pkgs.openh264
+          pkgs.libvpx
+        ]
         ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
           pkgs.libva
           pkgs.pipewire
@@ -76,6 +79,8 @@
               (lib.fileset.fileFilter (file: file.hasExt "go") ./.)
               # The streams the tests of the H.264 parser read.
               ./internal/avc/testdata
+              # And the files the tests of demux and vpx read.
+              ./demux/testdata
             ];
           };
 
