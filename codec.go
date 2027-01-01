@@ -11,11 +11,20 @@ type Codec uint8
 const (
 	// H264 is H.264, or AVC, and the zero value.
 	H264 Codec = iota
+	// VP8 and VP9 are the codecs of WebM files. They are decoded here, and
+	// not encoded.
+	VP8
+	VP9
 )
 
 func (c Codec) String() string {
-	if c == H264 {
+	switch c {
+	case H264:
 		return "H.264"
+	case VP8:
+		return "VP8"
+	case VP9:
+		return "VP9"
 	}
 	return "unknown codec"
 }
@@ -69,7 +78,8 @@ func DefaultBitrate(width, height, frameRate int) int {
 // NAL units, each after a start code. A key frame has the parameter sets
 // before it, so a stream can be joined at any key frame. That is the form
 // RTP payloaders take, and h264.Units walks the units of one. The RTP
-// time of the packet is its PTS in units of 1/90000 of a second.
+// time of the packet is its PTS in units of 1/90000 of a second. For VP8
+// and VP9 it is a frame, or a superframe, as WebM files have them.
 type Packet struct {
 	Data []byte
 	// PTS is the PTS of the frame the packet was coded from.
@@ -113,6 +123,15 @@ type Decoder interface {
 	// Close frees the decoder. Frames still lent are to be released
 	// before it.
 	Close() error
+}
+
+// Flusher is a [Decoder] that may hold pictures back, as one of a stream
+// that has them out of order does.
+type Flusher interface {
+	// Flush lends the next of the pictures held back, after the last
+	// packet of a stream, or nil when there are no more. After that the
+	// decoder takes a key frame.
+	Flush() (*Frame, error)
 }
 
 // ErrKeyFrameNeeded is what [Decoder.Decode] returns, wrapped, for a
