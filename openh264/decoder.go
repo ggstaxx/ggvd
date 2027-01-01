@@ -128,6 +128,11 @@ func (d *Decoder) Decode(packet ggvd.Packet) (*ggvd.Frame, error) {
 		clear(d.info)
 		method(d.obj, decFlushFrame, uintptr(unsafe.Pointer(&planes)), uintptr(unsafe.Pointer(&d.info[0])))
 	}
+	return d.picture(&planes)
+}
+
+// picture copies the picture that the library has given, if it has.
+func (d *Decoder) picture(planes *[3]unsafe.Pointer) (*ggvd.Frame, error) {
 	if get32(d.info, biStatus) != 1 || planes[0] == nil {
 		return nil, nil
 	}
@@ -143,6 +148,27 @@ func (d *Decoder) Decode(packet ggvd.Packet) (*ggvd.Frame, error) {
 	copyRows(f.Planes[1], planes[1], cs, (w+1)/2, ch)
 	copyRows(f.Planes[2], planes[2], cs, (w+1)/2, ch)
 	return f, nil
+}
+
+var _ ggvd.Flusher = (*Decoder)(nil)
+
+// Flush lends the next of the pictures that the library holds back, after
+// the last packet of a stream with pictures out of order. See ggvd.Flusher.
+func (d *Decoder) Flush() (*ggvd.Frame, error) {
+	if d.closed {
+		return nil, ggvd.ErrClosed
+	}
+	if !d.lib.flush {
+		return nil, nil
+	}
+	end := int32(1)
+	method(d.obj, decSetOption21, decOptionEndOfStream, uintptr(unsafe.Pointer(&end)))
+	var planes [3]unsafe.Pointer
+	clear(d.info)
+	method(d.obj, decFlushFrame, uintptr(unsafe.Pointer(&planes)), uintptr(unsafe.Pointer(&d.info[0])))
+	end = 0
+	method(d.obj, decSetOption21, decOptionEndOfStream, uintptr(unsafe.Pointer(&end)))
+	return d.picture(&planes)
 }
 
 // order looks at the slices of a packet for whether the stream has

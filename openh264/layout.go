@@ -103,9 +103,10 @@ const (
 	videoFormatUndefined = 5
 	colorBT709           = 1
 
-	encOptionBitrate    = 5
-	encOptionTraceLevel = 25
-	decOptionTraceLevel = 9
+	encOptionBitrate     = 5
+	encOptionTraceLevel  = 25
+	decOptionEndOfStream = 1
+	decOptionTraceLevel  = 9
 
 	errorConcealDisable = 0
 )

@@ -83,3 +83,56 @@ func TestPicturesOutOfOrder(t *testing.T) {
 		t.Errorf("%v pictures of %d", pictures, n)
 	}
 }
+
+// TestFlush gets the pictures that the library still holds after the last
+// packet, and decodes the stream again after that.
+func TestFlush(t *testing.T) {
+	library(t)
+	data, err := os.ReadFile("../internal/avc/testdata/bframes.264")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec, err := openh264.NewDecoder(openh264.DecoderOptions{Reorder: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dec.Close()
+	for round := range 2 {
+		packets, pictures, late := 0, 0, 0
+		count := func(f *ggvd.Frame, err error) bool {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f == nil {
+				return false
+			}
+			f.Release()
+			pictures++
+			return true
+		}
+		var cur []byte
+		slices := false
+		decode := func() {
+			packets++
+			count(dec.Decode(ggvd.Packet{Data: cur}))
+			cur, slices = nil, false
+		}
+		for unit := range h264.Units(data) {
+			k := h264.Type(unit)
+			slice := k == h264.Slice || k == h264.IDR
+			if slices && (!slice || unit[1]&0x80 != 0) {
+				decode()
+			}
+			cur = append(append(cur, 0, 0, 0, 1), unit...)
+			slices = slices || slice
+		}
+		decode()
+		for count(dec.Flush()) {
+			late++
+		}
+		t.Logf("round %d: %d pictures of %d packets, %d of them late", round, pictures, packets, late)
+		if pictures != packets {
+			t.Errorf("round %d: %d pictures of %d packets", round, pictures, packets)
+		}
+	}
+}
