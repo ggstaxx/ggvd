@@ -166,9 +166,15 @@ func (d *Decoder) Flush() (*ggvd.Frame, error) {
 	var planes [3]unsafe.Pointer
 	clear(d.info)
 	method(d.obj, decFlushFrame, uintptr(unsafe.Pointer(&planes)), uintptr(unsafe.Pointer(&d.info[0])))
-	end = 0
-	method(d.obj, decSetOption21, decOptionEndOfStream, uintptr(unsafe.Pointer(&end)))
-	return d.picture(&planes)
+	f, err := d.picture(&planes)
+	if f != nil || err != nil {
+		return f, err
+	}
+	// That was the end. The library begins anew for the next stream, which
+	// version 2.6 does not decode after the last one otherwise.
+	method(d.obj, decUninitialize)
+	d.asked, d.wait = false, false
+	return nil, d.start()
 }
 
 // order looks at the slices of a packet for whether the stream has
