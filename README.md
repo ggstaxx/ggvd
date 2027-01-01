@@ -62,6 +62,8 @@ return video.View(videoview.Options{Alt: "Screen of Ada"})
 | `vaapi` | H.264 encoder and decoder on the GPU, with VA-API |
 | `videotoolbox` | H.264 encoder and decoder of macOS, with VideoToolbox |
 | `openh264` | H.264 encoder and decoder on the processor, with libopenh264 |
+| `vpx` | VP8 and VP9 decoder on the processor, with libvpx |
+| `demux` | The packets of video files: MP4, MOV, Matroska and WebM |
 | `auto` | the encoder and decoder the machine has: the GPU, or else the processor |
 | `h264` | walks the NAL units of a packet, for an RTP payloader |
 | `videoview` | a ggui widget that shows frames |

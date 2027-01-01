@@ -51,10 +51,10 @@ func TestEncodeDecode(t *testing.T) {
 }
 
 func TestNoOtherCodec(t *testing.T) {
-	if _, err := auto.NewEncoder(ggvd.EncoderConfig{Codec: ggvd.H264 + 1, Width: 320, Height: 240}); !errors.Is(err, ggvd.ErrUnavailable) {
+	if _, err := auto.NewEncoder(ggvd.EncoderConfig{Codec: ggvd.VP9 + 1, Width: 320, Height: 240}); !errors.Is(err, ggvd.ErrUnavailable) {
 		t.Errorf("an encoder for an unknown codec: %v", err)
 	}
-	if _, err := auto.NewDecoder(ggvd.H264+1, auto.DecoderOptions{}); !errors.Is(err, ggvd.ErrUnavailable) {
+	if _, err := auto.NewDecoder(ggvd.VP9+1, auto.DecoderOptions{}); !errors.Is(err, ggvd.ErrUnavailable) {
 		t.Errorf("a decoder for an unknown codec: %v", err)
 	}
 }

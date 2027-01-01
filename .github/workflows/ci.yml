@@ -83,9 +83,9 @@ jobs:
           go-version-file: go.mod
       - run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libopenh264-7 \
+          sudo apt-get install -y --no-install-recommends libopenh264-7 libvpx9 \
             pipewire libpipewire-0.3-0t64 libpipewire-0.3-modules libspa-0.2-modules dbus
-      - run: CGO_ENABLED=0 go test -v -timeout 5m ./openh264 ./auto ./portal
+      - run: CGO_ENABLED=0 go test -v -timeout 5m ./openh264 ./vpx ./demux ./auto ./portal
 
   lint:
     runs-on: ubuntu-latest
